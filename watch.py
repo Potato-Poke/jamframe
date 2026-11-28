@@ -88,7 +88,7 @@ class Watcher:
     def style(self):
         """Everything the still depends on: when any of it changes, the still is made again."""
         look, made = self.look or {}, {}
-        for k in ("mute", "mat", "cover", "grain", "scale", "caption", "align", "fields", "size"):
+        for k in ("style", "mute", "mat", "cover", "grain", "scale", "caption", "align", "fields", "size"):
             made[k] = look.get(k)
         if look.get("caption") and self.info:        # a captioned still is the song's, not just the album's
             made["words"] = {k: self.info.get(k, "") for k in ("title", "artist", "album") if k in (look.get("fields") or [])}
@@ -504,14 +504,15 @@ class Spinner:
 spinners = {}    # Control4 room id -> its Spinner
 
 
-def from_homepod(heard):
-    """homepod.HomePods.now() as now_playing() gives it. No cover comes with AirPlay from a phone: found by name,
-    from the album the HomePod names if Deezer has it."""
+def from_homepod(heard, cover=None):
+    """homepod.HomePods.now() as now_playing() gives it. No cover comes with AirPlay from a phone. A Spotify song's
+    comes from Spotify when it is linked (cover: HomePods.cover); any other is found by name, and only taken when
+    it is from the album the HomePod names: a song of the same name is often someone else's."""
     if not heard:
         return None
     info = {k: heard[k] for k in ("title", "artist", "album")}
-    named = (info["artist"], info["title"], info["album"])
-    art = find_cover(*named, sure=True) or find_cover(*named)
+    spotify = cover and heard.get("id", "").startswith("spotify:track:") and cover(heard["id"])
+    art = spotify or find_cover(info["artist"], info["title"], info["album"], sure=True)
     at = heard["position"] if heard["position"] is None else heard["position"] + time.time() - heard["at"]
     return art and (art, info, at, heard["length"] or None, None)
 
@@ -561,7 +562,7 @@ class Room:
                 elif room_id in spinners:
                     spinners.pop(room_id).stop()
             if not playing and homepods:
-                playing = from_homepod(homepods.now(name))
+                playing = from_homepod(homepods.now(name), homepods.cover)
             if playing:
                 return playing
         return None
@@ -644,8 +645,10 @@ if __name__ == "__main__":
             weather["now"] = find_weather(conf["weather"])
             if c4.connected:
                 c4.poll()
-            if conf["spotify"]["client_id"] and spot.connected:
-                spot.poll(conf["spotify"]["client_id"])
+            client = conf["spotify"]["client_id"]
+            if client and spot.connected:
+                spot.poll(client)
+            pods.cover = (lambda uri, client=client: spot.cover(client, uri)) if client and spot.connected else None
             for name in [n for n, r in rooms.items() if n not in conf["rooms"] or conf["rooms"][n] != r.tv]:
                 room = rooms.pop(name)       # removed, or given a different TV
                 del displays[name]

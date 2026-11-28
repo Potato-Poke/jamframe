@@ -21,6 +21,9 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRANSITIONS = ["develop", "inmat", "ink", "sleeve", "fade"]
+# "print": a muted cover on a mat. The rest are drawn from the cover, in its full colour: "blur" (blown up and
+# blurred, as CarPlay does), "aurora" (its colours as moving light), "pop" (screen-printed rows), "kaleido".
+STYLES = ["print", "blur", "aurora", "pop", "kaleido"]
 FIELDS = ["title", "artist", "album"]
 CAPTION = FIELDS + ["source", "liked"]     # the last two come from Spotify: the playlist, and a heart on liked songs
 LYRICS = ["off", "backdrop", "margin", "line", "typewriter"]
@@ -39,6 +42,7 @@ LOOK = {                    # every one of these can be overridden per room
     "station": "logo",      # on radio, the station in a corner: "off", "name", or "logo" (its logo and name)
     "size": "medium",       # caption: "small", "medium", "large"
     "mute": 0.5,            # 0 = the cover as it is, 1 = a very faded print
+    "style": "print",       # what is behind the cover: one of STYLES
     "mat": "paper",         # "paper", "white", "charcoal", or "cover" (tinted by the cover)
     "cover": 0.62,          # cover edge as a share of screen height
     "inches": 75,           # the TV's size, corner to corner: set per room
@@ -71,7 +75,7 @@ DEFAULTS = {
     "by_ear": ["Turntable"],        # Control4 sources with no song of their own, named by listening: see recognise.py
 }
 REFERENCE = 75      # inches: the TV size the look settings are judged on when "same_size" is on
-PAGE = ["caption", "align", "fields", "size", "mute", "mat", "cover", "grain", "shift", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "upnext", "station"]   # what a TV page needs
+PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "upnext", "station"]   # what a TV page needs
 
 number = lambda v, lo, hi: type(v) in (int, float) and lo <= v <= hi
 clock = lambda v: isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)
@@ -88,6 +92,7 @@ VALID = {
     "station": lambda v: v in ("off", "name", "logo"),
     "size": lambda v: v in ("small", "medium", "large"),
     "mute": lambda v: number(v, 0, 1),
+    "style": lambda v: v in STYLES,
     "mat": lambda v: v in ("paper", "white", "charcoal", "cover"),
     "cover": lambda v: number(v, 0.3, 0.8),
     "inches": lambda v: number(v, 20, 150),

@@ -21,8 +21,9 @@ def room_of(name):
 
 class HomePods:
     def __init__(self, start=True):
-        self.playing = {}       # HomePod name -> {"title", "artist", "album", "position", "length", "at"}, or None
+        self.playing = {}       # HomePod name -> {"title", "artist", "album", "position", "length", "at", "id"}, or None
         self.followed = set()   # names of the HomePods we hold a connection to
+        self.cover = None       # set while Spotify is linked: "spotify:track:<id>" -> that song's album cover
         if start:
             threading.Thread(target=lambda: asyncio.run(self.run()), daemon=True).start()
 
@@ -59,7 +60,8 @@ class HomePods:
                     p = await atv.metadata.playing()
                     self.playing[conf.name] = None if p.device_state != DeviceState.Playing or not p.title else {
                         "title": p.title, "artist": p.artist or "", "album": p.album or "",
-                        "position": p.position, "length": p.total_time, "at": time.time()}
+                        "position": p.position, "length": p.total_time, "at": time.time(),
+                        "id": (p.content_identifier or "").split("#")[0]}     # "spotify:track:<id>" when it is Spotify
                     await asyncio.sleep(POLL)
             finally:
                 atv.close()

@@ -361,6 +361,17 @@ def cover_edge(img):                       # width of the cover: where the middl
 sizes = [cover_edge(treat(red, {"scale": s, "grain": False})) for s in (0.882, 1, 1.154)]
 assert sizes[0] < sizes[1] < sizes[2] and abs(sizes[1] - 1340) < 30 and abs(sizes[2] - 1545) < 30, sizes
 assert treat(red, {"mat": "charcoal", "grain": False}).getpixel((50, 50))[0] < 90 < treat(red, {"grain": False}).getpixel((50, 50))[0]
+# the other styles: drawn from the cover in full colour, with the caption readable over them
+from PIL import Image as _Image
+striped = _Image.new("RGB", (64, 64), (30, 120, 220)); striped.paste((250, 200, 20), (0, 0, 64, 20)); striped.paste((220, 30, 90), (0, 44, 64, 64))
+song = {"title": "Song", "artist": "A", "album": "B"}
+plain = treat(striped, {"grain": False}, song)
+for st in ("blur", "aurora", "pop", "kaleido"):
+    out = treat(striped, {"style": st, "grain": False}, song)
+    assert out.size == (3840, 2160) and out.getpixel((40, 40)) != plain.getpixel((40, 40)), st
+    assert out.getpixel((1920, 1080)) != plain.getpixel((1920, 1080)), st          # the cover itself is not faded
+assert treat(striped, {"style": "pop", "grain": False}, song).getpixel((1920 - 1340 // 2 - 30, 1080))[0] > 240   # the white border
+assert post({"style": "kaleido"}) in (204, 403) and post({"style": "neon"}) in (400, 403)
 tv.update(mode="off", picture=None)
 w.step(None, now=5000 + watch.GRACE); w.step(None, now=5001 + 2 * watch.GRACE)
 w.look = {"mute": 0.5, "mat": "paper", "cover": 0.62, "grain": True, "scale": 1}
@@ -622,5 +633,11 @@ assert (st["title"], st["art"] is not None, st["duration"]) == ("Midnight", True
 pods.playing["Office (2)"] = None                                     # paused
 office2 = watch.Room("Office", None, lambda url: b"jpeg"); office2.tick(conf, None, None, None, pods)
 assert office2.display.page_state()["art"] is None
+# covers: Spotify's own for a Spotify song; otherwise only one from the album the HomePod names
+heard = {"title": "Notorious", "artist": "Collect 200", "album": "Everything", "position": 1, "length": 9, "at": time.time(), "id": "spotify:track:x1"}
+assert watch.from_homepod(heard, lambda uri: "http://sp/" + uri)[0] == "http://sp/spotify:track:x1"
+wanted = []
+watch.find_cover = lambda artist, title, album="", sure=False: wanted.append(sure) or None
+assert watch.from_homepod(heard) is None and wanted == [True]          # never a song of the same name by someone else
 watch.find_cover = _cover
 print("homepod ok")

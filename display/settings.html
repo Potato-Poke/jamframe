@@ -159,6 +159,10 @@ const SPEC = () => [
     { k: 'seconds', name: 'Length', range: [2, 20, 1], fmt: v => v + ' s' },
     { button: 'Play it now', act: play, note: 'Runs the chosen change on the screen above, with music playing.' },
   ]],
+  ['Style', [
+    { k: 'style', chips: [['print', 'Print'], ['blur', 'Blur'], ['aurora', 'Aurora'], ['pop', 'Pop art'], ['kaleido', 'Kaleidoscope']],
+      note: 'Print: the cover faded on a mat, as below. Blur: the cover blown up and blurred behind itself, as CarPlay does. Aurora: the cover’s colours as light moving across a dark screen. Pop art: rows of the cover screen-printed in loud inks. Kaleidoscope: the cover turning in mirrored slices. All but Print show the cover in its full colour and move slowly; a Frame gets a still of each.' },
+  ]],
   ['Print', [
     { k: 'mute', name: 'Fading', range: [0, 1, 0.05], fmt: pct },
     { k: 'cover', name: 'Cover size', range: [0.4, 0.78, 0.02], fmt: pct },
@@ -214,8 +218,8 @@ const SPEC = () => [
 
 let conf, scope = null, form = {}, state = {};   // scope: null = all rooms, or one room's name
 // The settings are split over tabs; Home holds what belongs to the whole house, so it only shows for All rooms.
-const TABS = [['print', 'Print & caption'], ['motion', 'Motion & lyrics'], ['screen', 'Screen & idle'], ['home', 'Home & accounts']];
-const TAB_OF = { 'TV size': 'screen', 'Print': 'print', 'Caption': 'print', 'Cover change': 'motion', 'Sound waves': 'motion', 'Lyrics': 'motion',
+const TABS = [['print', 'Style & caption'], ['motion', 'Motion & lyrics'], ['screen', 'Screen & idle'], ['home', 'Home & accounts']];
+const TAB_OF = { 'TV size': 'screen', 'Style': 'print', 'Print': 'print', 'Caption': 'print', 'Cover change': 'motion', 'Sound waves': 'motion', 'Lyrics': 'motion',
                  'Screen': 'screen', 'When the music stops': 'screen', 'Quiet hours': 'screen' };
 let tab = (location.hash || '').slice(1);
 addEventListener('hashchange', () => { tab = location.hash.slice(1); if (conf) render(); });

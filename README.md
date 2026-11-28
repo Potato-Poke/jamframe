@@ -18,6 +18,9 @@ with a browser, and runs on any always-on computer in the house.
   paper grain. Mat in paper, white, charcoal, or the cover's own colour.
 - **A caption like a gallery label.** Song, artist and album under the cover; optionally the playlist or radio
   channel, and a heart on songs you've liked.
+- **Five styles.** Print (above); Blur, the cover blown up and blurred behind itself as CarPlay does; Aurora,
+  the cover's colours as light moving across a dark screen; Pop art, rows of the cover screen-printed in loud
+  inks; Kaleidoscope, the cover turning in mirrored slices. A Samsung Frame gets a still of each.
 - **Animated changes.** Develop (a darkroom print coming up), Dissolve, Ink bleed, Sleeve (the cover slides out
   of the mat) and Fade. Rotate through them, shuffle, or pin one.
 - **Lyrics**, in four styles: large and faint either side of the cover, a column in the margin, one line, or

@@ -32,6 +32,7 @@ class Spotify:
         self.error = None       # why the last call failed, for the settings page
         self.rest_until = 0     # Spotify asked us to slow down until then
         self.context = (None, None)     # (context URI, its name): looked up once per playlist
+        self.covers = {}                # track URI -> its album cover URL
         self.polls = 0
 
     @property
@@ -132,6 +133,15 @@ class Spotify:
             self.error = None       # Spotify's own mixes cannot be looked up by apps: no name, and not a fault
         now["source"] = self.context[1]
         self.now = now
+
+    def cover(self, client_id, uri):
+        """The album cover of a Spotify track ("spotify:track:<id>"), or None. Asked once per track."""
+        if uri not in self.covers:
+            found = self.call(client_id, "GET", "/tracks/" + uri.split(":")[-1])
+            if found is None:
+                return None             # failed: ask again next time
+            self.covers[uri] = ((found.get("album") or {}).get("images") or [{}])[0].get("url")
+        return self.covers[uri]
 
     def control(self, client_id, action):
         """One of: next, previous, pause, play, like, unlike. True when Spotify took it."""
