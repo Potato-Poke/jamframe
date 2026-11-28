@@ -195,7 +195,8 @@ Confirmed on a Core 1 with Triad One amplifiers and Spotify Connect.
 Sources listed under **Name by ear** (by default, one called "Turntable") have no song of their own, so they
 are recognised by sound. JamFrame joins the room's audio stream on the Control4 network for nine seconds,
 fingerprints what it hears on your computer, and puts the fingerprint to Shazam. It listens when a record
-starts and again when the song should be over, not continuously, and keeps the last song up through a quiet
+starts, when the song should be over, and once a minute in between, so a new record shows within about a
+minute; never continuously. It keeps the last song up through a quiet
 passage. Cover, caption, lyric timing and tempo all follow.
 
 - A record is only on the network **while a second room is playing it too**. Played in its own room alone, the

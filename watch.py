@@ -489,7 +489,8 @@ class Spinner:
             self.found = art and {"art": art, "info": {k: song[k] for k in ("title", "artist", "album")},
                                   "offset": max(0, song["offset"]), "heard": began, "duration": length}
             left = length - max(0, song["offset"]) - (time.time() - began) if length else 0
-            self.again = time.time() + (max(20, min(left + 8, 600)) if length else 90)   # as this song should end
+            # again as this song should end, and at least once a minute: a record changed mid-song shows soon
+            self.again = time.time() + (max(20, min(left + 8, 60)) if length else 60)
             print("heard:", song["title"], "by", song["artist"], flush=True)
         except OSError as e:
             self.again = time.time() + 60
