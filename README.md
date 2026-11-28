@@ -89,7 +89,7 @@ undoes both.
 | Google TV (TCL, Hisense, …) | The **JamFrame TV app** (`tv/`), which opens the room's page when music starts | Everything, animated | Written and builds; not yet run on a TV |
 | TCL art TV | [BetterFrame](https://github.com/spinogrizz/betterframe), a replacement art mode | A still: print and caption | Written; not yet run on a TV |
 
-Stills follow the same settings as the animated page: fading, mat, cover size, grain, caption and TV size.
+Stills follow the same settings as the animated page: style, fading, mat, cover size, grain, caption and TV size.
 What is left to prove on real TVs is in [docs/when-the-85QM6K-arrives.md](docs/when-the-85QM6K-arrives.md).
 
 ### Samsung Frame
@@ -134,7 +134,7 @@ Android SDK and a JDK. BetterFrame was tried by its author on the A400 Pro only.
 | SiriusXM over AirPlay | From the phone | Yes | Counted by JamFrame | Channel name in a corner |
 | Other radio | The song's cover if found, else the station's logo | When the station sends them | Counted by JamFrame | Station logo and name |
 | A record, through Control4 | Found once the song is named | By listening | From where the needle is | "Turntable" as the source |
-| A HomePod (Siri, Apple Music, AirPlay) | Found by name | Yes | Yes | Spotify's extras too, when it is Spotify |
+| A HomePod (Siri, Apple Music, AirPlay) | Spotify's own when it is Spotify, else found by name from the right album | Yes | Yes | Spotify's extras too, when it is Spotify |
 | The TV's own sound | Never shown | | | |
 
 **SiriusXM.** From the Sonos app, Sonos passes along the song, artist, album, channel and a small cover.
@@ -200,7 +200,8 @@ slower than the living room.
 
 | Tab | Section | Controls |
 |---|---|---|
-| Print & caption | Print | Fading, cover size, mat, paper grain |
+| Style & caption | Style | Print, Blur, Aurora, Pop art, Kaleidoscope |
+| | Print | Fading, cover size, mat, paper grain |
 | | Caption | On or off; song, artist, album, playlist or channel, a heart if liked; position; size; radio station badge; up next |
 | Motion & lyrics | Cover change | Style, length, and **Play it now** to try one |
 | | Lyrics | Off, Backdrop, Margin, Line, Typewriter |
@@ -226,7 +227,7 @@ Nothing, unless you switch one of these on:
 | Lyrics | [LRCLIB](https://lrclib.net) | Song, artist and album names |
 | Sound waves' tempo; a missing or sharper cover | [Deezer](https://developers.deezer.com/api) | Song, artist and album names |
 | Weather | [Open-Meteo](https://open-meteo.com) | The place name you typed, then its coordinates |
-| Spotify | Spotify | Your sign-in, on Spotify's own site; then requests about your playback |
+| Spotify | Spotify | Your sign-in, on Spotify's own site; then requests about your playback, and the cover of a Spotify song a HomePod plays |
 | Control4 | Control4 | Your account sign-in, once a day |
 | Records by ear | Shazam | A fingerprint of nine seconds of sound, not the sound |
 
