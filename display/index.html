@@ -158,6 +158,7 @@ async function load(url) {
     const lit = col => { const [h, s, l] = hsl(col); return fromHsl(h, Math.min(s, 0.7), Math.max(l, 0.86)); };   // near white, tinted by the cover
     made.edge = sides.map(lit); made.wave = lit(made.cols[0]);
   }
+  made.style = style ? look.style : null;     // drawn with the style it was prepared for, even if the setting moves on
   return made;
 }
 
@@ -170,7 +171,7 @@ function mat(color) {
 
 // What is behind the cover, going from a's to b's. Print: a flat mat. The other styles draw from the cover.
 function back(a, b, t) {
-  const style = STYLES[look.style];
+  const style = a.style && a.style === b.style ? STYLES[a.style] : null;
   if (!style || !a.bg || !b.bg) return mat(mix(a.mat, b.mat, smooth(t)));
   const A = g.globalAlpha, now = performance.now() / 1000;
   style.draw(a, now);
@@ -759,7 +760,7 @@ requestAnimationFrame(waves);
 let livedAt = 0;
 function live(now) {
   requestAnimationFrame(live);
-  if (busy || !shown || !(shown.wall || (shown.bg && STYLES[look.style])) || now - livedAt < 33) return;
+  if (busy || !shown || !(shown.wall || (shown.bg && STYLES[shown.style])) || now - livedAt < 33) return;
   livedAt = now; frame(null, shown, 'fade', 1);
 }
 requestAnimationFrame(live);

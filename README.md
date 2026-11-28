@@ -10,6 +10,8 @@ with a browser, and runs on any always-on computer in the house.
 
 ![A cover as JamFrame shows it: faded, on a paper mat](docs/example.jpg)
 
+![JamFrame changing covers and styles: Print, Blur, Aurora, Pop art, Kaleidoscope, Snow, then the wall of covers played (made-up covers)](docs/demo.gif)
+
 ## What it does
 
 **The picture**
