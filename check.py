@@ -605,3 +605,22 @@ kitchen2.tick(dict(conf, by_ear=[]), None, c4b)                       # naming b
 assert 64 not in watch.spinners and kitchen2.display.page_state()["art"] is None
 _tempo.search = _search
 print("vinyl ok")
+
+# HomePods: a room follows the HomePod of its name, "Office (2)" included, when nothing else in it plays
+import time
+from homepod import HomePods, room_of
+assert room_of("Office (2)") == "Office" and room_of("Kitchen") == "Kitchen"
+pods = HomePods(start=False)
+pods.followed, pods.playing = {"Office (2)"}, {"Office (2)": {"title": "Midnight", "artist": "Arc", "album": "Lumin Rain",
+                                                             "position": 5, "length": 239, "at": time.time()}}
+assert pods.rooms() == {"Office"} and pods.now("Office")["title"] == "Midnight" and pods.now("Kitchen") is None
+_cover, watch.find_cover = watch.find_cover, lambda artist, title, album="", sure=False: "http://dz/" + title
+office = watch.Room("Office", None, lambda url: b"jpeg"); office.homepod = True
+office.tick(conf, None, None, None, pods)
+st = office.display.page_state()
+assert (st["title"], st["art"] is not None, st["duration"]) == ("Midnight", True, 239) and office.status()["speaker"], st
+pods.playing["Office (2)"] = None                                     # paused
+office2 = watch.Room("Office", None, lambda url: b"jpeg"); office2.tick(conf, None, None, None, pods)
+assert office2.display.page_state()["art"] is None
+watch.find_cover = _cover
+print("homepod ok")

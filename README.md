@@ -31,7 +31,7 @@ with a browser, and runs on any always-on computer in the house.
 
 - **Each room on its own.** Music in one room changes that room's screen only; rooms sharing a stream show the
   same cover. A room with a screen can also show the music of a neighbour that has none.
-- **Sonos or Control4**, whichever plays your music. Both at once is fine.
+- **Sonos, Control4 or HomePod**, whichever plays your music. All at once is fine.
 - **Any source**: Spotify, AirPlay from a phone, SiriusXM and other radio (the song's cover rather than the
   channel logo, with the channel in a corner).
 - **Records, by ear.** A turntable carries no song information, so JamFrame listens to a few seconds of the
@@ -113,7 +113,7 @@ the screen with no extra mat, the change does not flash, and brightness matches 
 `scripts/install-tv.sh <TV address> "<room name>"` builds the app and installs it over the TV's debugging
 connection (Settings → System → About → press "Android TV OS build" seven times, then Developer options → USB
 debugging). The app shows the room's page when music starts, only if the TV is asleep, on its screensaver or
-on its home screen, and stays away if you dismiss it.
+on its home screen, and stays away if you dismiss it. Tried on a Hisense CanvasTV (Android 12).
 
 ### TCL art TV
 
@@ -131,6 +131,7 @@ Android SDK and a JDK. BetterFrame was tried by its author on the A400 Pro only.
 | SiriusXM over AirPlay | From the phone | Yes | Counted by JamFrame | Channel name in a corner |
 | Other radio | The song's cover if found, else the station's logo | When the station sends them | Counted by JamFrame | Station logo and name |
 | A record, through Control4 | Found once the song is named | By listening | From where the needle is | "Turntable" as the source |
+| A HomePod (Siri, Apple Music, AirPlay) | Found by name | Yes | Yes | Spotify's extras too, when it is Spotify |
 | The TV's own sound | Never shown | | | |
 
 **SiriusXM.** From the Sonos app, Sonos passes along the song, artist, album, channel and a small cover.
@@ -140,6 +141,10 @@ From the SiriusXM app over AirPlay, the song arrives as "Artist - Song" with the
 channel as the album; JamFrame unpacks that. No logo comes over AirPlay, so the corner shows the name alone.
 
 **A missing cover** (some AirPlay and radio) is looked up by the song's name.
+
+**HomePods.** A room follows the HomePod of its name: a room called "Office" follows "Office", or "Office (2)"
+as Apple names a second device in a room. Nothing to pair or sign in to. Only HomePods count, so an Apple TV of
+the same name is left alone, and a room's Sonos or Control4 music comes first.
 
 ## Control4 (optional)
 
@@ -238,6 +243,7 @@ Tempo is measured on your computer from Deezer's 30-second preview when Deezer l
 | `control4.py` | The Control4 link |
 | `c4audio.py` | Listens to a Control4 room's audio over the network |
 | `recognise.py` | Names a song from a few seconds of sound |
+| `homepod.py` | What the HomePods are playing |
 | `tempo.py` | A song's tempo: `python tempo.py "Artist" "Song"` |
 | `check.py` | Checks the lot against stand-ins for every device and service: `python check.py` |
 | `tv/` | The JamFrame TV app for Google TVs |

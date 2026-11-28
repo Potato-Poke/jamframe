@@ -504,6 +504,18 @@ class Spinner:
 spinners = {}    # Control4 room id -> its Spinner
 
 
+def from_homepod(heard):
+    """homepod.HomePods.now() as now_playing() gives it. No cover comes with AirPlay from a phone: found by name,
+    from the album the HomePod names if Deezer has it."""
+    if not heard:
+        return None
+    info = {k: heard[k] for k in ("title", "artist", "album")}
+    named = (info["artist"], info["title"], info["album"])
+    art = find_cover(*named, sure=True) or find_cover(*named)
+    at = heard["position"] if heard["position"] is None else heard["position"] + time.time() - heard["at"]
+    return art and (art, info, at, heard["length"] or None, None)
+
+
 class Room:
     """One Sonos room: its animated page, and its TV's BetterFrame if it has one."""
 
@@ -511,6 +523,7 @@ class Room:
         self.name, self.tv = name, tv_address
         self.speaker = None      # found later: a speaker may be off, or not bought yet
         self.c4 = None           # or the Control4 room of this name, when there is no Sonos speaker called it
+        self.homepod = False     # whether a HomePod of this name is being followed
         self.ahead = None        # the next song, when the room's source says
         self.display = Display(fetch, room=name)
         self.watcher = (None if not tv_address
@@ -523,12 +536,14 @@ class Room:
         self.beat = None         # the song self.display.tempo was looked up for
         self.began = (None, 0)   # (song, when we first saw it): our own clock for sources that give no position
 
-    def listen(self, conf, control4, find=None):
-        """What this room should show, as now_playing() gives it: its own music, from its Sonos speaker or its
-        Control4 room; failing that, the music of the rooms it also hears (settings' "hears"), in order.
-        find: room name -> (Sonos speaker or None, Control4 room id or None), for those other rooms."""
-        sources = [(self.speaker, self.c4)] + [find(name) for name in conf["hears"].get(self.name, []) if find]
-        for speaker, room_id in sources:
+    def listen(self, conf, control4, find=None, homepods=None):
+        """What this room should show, as now_playing() gives it: its own music, from its Sonos speaker, its
+        Control4 room or its HomePod; failing that, the music of the rooms it also hears (settings' "hears"), in
+        order. find: room name -> (Sonos speaker or None, Control4 room id or None), for those other rooms.
+        homepods: the homepod.HomePods being followed, if any."""
+        names = [self.name] + [name for name in conf["hears"].get(self.name, []) if find]
+        sources = [(self.speaker, self.c4)] + [find(name) for name in names[1:]]
+        for (speaker, room_id), name in zip(sources, names):
             self.ahead = None
             if speaker:
                 playing = now_playing(speaker, conf["ignore"])
@@ -545,18 +560,20 @@ class Room:
                                         spun["duration"], (named, ""))
                 elif room_id in spinners:
                     spinners.pop(room_id).stop()
+            if not playing and homepods:
+                playing = from_homepod(homepods.now(name))
             if playing:
                 return playing
         return None
 
-    def tick(self, conf, spot=None, control4=None, find=None):
+    def tick(self, conf, spot=None, control4=None, find=None, homepods=None):
         """conf: all settings. spot: what the linked Spotify account is playing (spotify.Spotify.now), if anything.
-        control4: the linked control4.Control4, if any. find: see listen()."""
+        control4: the linked control4.Control4, if any. find, homepods: see listen()."""
         mine = room_settings(conf, self.name)
         if self.watcher and not self.clean:
             self.watcher.cleanup()
             self.clean = True
-        playing = self.listen(conf, control4, find)
+        playing = self.listen(conf, control4, find, homepods)
         if within(mine["quiet"]):
             playing, self.heard = None, 0
         if playing and playing[1] != self.began[0]:
@@ -594,7 +611,7 @@ class Room:
             self.watcher.step(playing and playing[0], info=playing and playing[1])
 
     def status(self):
-        return {"speaker": bool(self.speaker) or self.c4 is not None, "playing": self.display.info if self.display.url else None,
+        return {"speaker": bool(self.speaker) or self.c4 is not None or self.homepod, "playing": self.display.info if self.display.url else None,
                 "tv": self.tv, "error": self.error, "app": time.time() - self.display.tv_seen < 15}
 
 
@@ -612,9 +629,10 @@ if __name__ == "__main__":
     weather = {}     # read by the pages; refreshed in the loop below so a slow answer never holds a page up
     from control4 import Control4
     from spotify import Spotify
-    spot, c4 = Spotify(), Control4()
+    from homepod import HomePods
+    spot, c4, pods = Spotify(), Control4(), HomePods()
     c4_rooms = set()
-    names = type("Names", (), {"__iter__": lambda self: iter(set(speakers) | c4_rooms)})()     # offered on the settings page
+    names = type("Names", (), {"__iter__": lambda self: iter(set(speakers) | c4_rooms | pods.rooms())})()     # offered on the settings page
     serve(displays, speakers=names, status=lambda: {name: r.status() for name, r in list(rooms.items())},
           weather=lambda: weather.get("now"), spotify=spot, control4=c4)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # so `finally` runs under launchd too
@@ -644,7 +662,9 @@ if __name__ == "__main__":
             for r in rooms.values():         # a room with no Sonos speaker of its name may be a Control4 room
                 r.c4 = None if r.speaker else c4.find(r.name)
             c4_rooms.clear(); c4_rooms.update(c4.status()["rooms"])
-            if (not speakers or any(not r.speaker and r.c4 is None for r in rooms.values())) and time.time() - looked > 60:
+            for r in rooms.values():
+                r.homepod = r.name in pods.rooms()
+            if (not speakers or any(not r.speaker and r.c4 is None and not r.homepod for r in rooms.values())) and time.time() - looked > 60:
                 looked = time.time()
                 speakers.update({z.player_name: z for z in soco.discover(timeout=3) or []})
             for r in rooms.values():
@@ -652,7 +672,7 @@ if __name__ == "__main__":
                     r.speaker = speakers[r.name]
                     print("found speaker:", r.name, flush=True)
                 try:
-                    r.tick(conf, spot.now, c4, lambda name: (speakers.get(name), c4.find(name)))
+                    r.tick(conf, spot.now, c4, lambda name: (speakers.get(name), c4.find(name)), pods)
                     r.error = None
                 except (OSError, soco.exceptions.SoCoException) as e:
                     if str(e) != r.error:    # TV asleep, speaker rebooting, Wi-Fi blip: say it once, keep trying

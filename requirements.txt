@@ -2,3 +2,4 @@ soco
 Pillow
 samsungtvws
 shazamio
+pyatv==0.14.5    # later versions need pydantic 2; shazamio needs 1
