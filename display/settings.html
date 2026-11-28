@@ -66,6 +66,9 @@
   input[type=text], input[type=time] { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line);
                                        border-radius: 4px; padding: 6px 8px; min-width: 0; }
   input[type=text] { flex: 1 1 150px; }
+  #pick { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+  #pick span { opacity: 0.7; }
+  #pick select { flex: 1; font-size: 1.1em; padding: 10px 12px; }
   select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
   button { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px;
            padding: 8px 14px; cursor: pointer; }
@@ -85,7 +88,7 @@
       <button data-do="previous">Previous</button><button data-do="pause" id="spot-play">Pause</button>
       <button data-do="next">Next</button><button data-do="like" id="spot-like">Like</button>
     </div>
-    <div class="chips strip" id="scope"></div>
+    <label id="pick"><span>Room</span><select id="scope"></select></label>
     <nav class="chips strip" id="tabs" aria-label="Settings"></nav>
     <div id="status">Loading…</div>
   </aside>
@@ -272,11 +275,9 @@ function render() {
   $('house').hidden = tab !== 'home';
   own();
   const names = Object.keys(conf.rooms);
-  $('scope').replaceChildren(...[null, ...names].map(name => {
-    const input = el('input', { type: 'radio', name: 'scope', checked: name === scope });
-    input.onchange = () => { scope = name; render(); };     // a room has no Home tab: render() moves off it
-    return el('label', {}, input, el('span', { textContent: name || 'All rooms' }));
-  }));
+  $('scope').replaceChildren(...[null, ...names].map(name =>
+    el('option', { value: name || '', textContent: name || 'All rooms', selected: name === scope })));
+  $('scope').onchange = e => { scope = e.target.value || null; render(); };     // a room has no Home tab: render() moves off it
   preview();
 }
 

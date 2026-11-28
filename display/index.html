@@ -9,6 +9,7 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   canvas { width: 100vw; height: 100vh; display: block; }
   #w { position: fixed; top: 0; left: 0; pointer-events: none; }
+  #w.lit { filter: drop-shadow(0 0 calc(0.3 * var(--u)) rgba(0, 0, 0, 0.85)); }     /* bright waves, edged to stand off a busy backdrop */
   /* Caption under the cover, like the label of a print. --s is the cover's edge, --f the text scale. */
   #cap { position: fixed; left: calc(50vw - var(--s) / 2); width: var(--s); top: calc(50vh + var(--s) / 2 + calc(2.2 * var(--u)));
          opacity: 0; transition: opacity 0.9s, color 2s; font-family: "Iowan Old Style", Palatino, Georgia, serif;
@@ -141,7 +142,7 @@ async function load(url) {
   const m2 = look.mat === 'cover' ? mix(MATS.paper, avg, 0.55) : mix(paper(), avg, 0.12);
   const dark = m2[0] * 0.3 + m2[1] * 0.59 + m2[2] * 0.11 < 110;      // waves take the cover's colour, as ink on this mat
   const inked = (col, t) => dark ? mix(col, [236, 230, 220], t + 0.1) : mix(col, [40, 36, 30], t);
-  const edge = [], at16 = (x, y) => { const i = (y * 16 + x) * 4; edge.push(inked([px[i], px[i + 1], px[i + 2]], 0.12)); };
+  const edge = [], sides = [], at16 = (x, y) => { const i = (y * 16 + x) * 4; sides.push([px[i], px[i + 1], px[i + 2]]); edge.push(inked(sides[sides.length - 1], 0.12)); };
   for (let i = 0; i < 16; i++) at16(i, 0);                // the colours along the cover's sides, clockwise from top left
   for (let i = 0; i < 16; i++) at16(15, i);
   for (let i = 15; i >= 0; i--) at16(i, 15);
@@ -150,6 +151,9 @@ async function load(url) {
   if (style) {                // the backdrop is made from the cover; text and waves then read against its mood
     style.prep(made, img);
     made.dark = lum(made.mat) < 110;
+    // waves as light in the cover's own colours, bright enough for a dark or busy backdrop (#w.lit edges them)
+    const lit = col => { const [h, s, l] = hsl(col); return fromHsl(h, Math.min(s, 0.7), Math.max(l, 0.86)); };   // near white, tinted by the cover
+    made.edge = sides.map(lit); made.wave = lit(made.cols[0]);
   }
   return made;
 }
@@ -388,6 +392,7 @@ function still() {
   const halo = rgb(shown ? shown.mat : idleColor());                 // keeps waves from running through the caption
   cap.style.textShadow = look.waves === 'off' && !STYLES[look.style] ? '' : `0 0 calc(0.6 * var(--u)) ${halo}, 0 0 calc(1.2 * var(--u)) ${halo}, 0 0 calc(2 * var(--u)) ${halo}`;
   cap.classList.toggle('plate', look.style === 'pop');
+  wv.classList.toggle('lit', !!STYLES[look.style]);
   if (look.style === 'pop') cap.style.textShadow = '';
   lyr.style.opacity = shown ? 1 : 0;
   tick();
