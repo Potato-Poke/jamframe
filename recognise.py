@@ -34,7 +34,8 @@ def shazam(wav):
 
 def ask(wav):
     """Shazam's answer, from the records environment when there is one, else from this Python. None on failure."""
-    if os.path.exists(RECORDS) and os.path.realpath(sys.executable) != os.path.realpath(RECORDS):
+    # both environments share one Python binary, so tell them apart by environment, not by executable
+    if os.path.exists(RECORDS) and os.path.realpath(sys.prefix) != os.path.realpath(os.path.dirname(os.path.dirname(RECORDS))):
         done = subprocess.run([RECORDS, "-I", os.path.abspath(__file__), "--wav", wav], capture_output=True, timeout=60)
         return json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
     try:
