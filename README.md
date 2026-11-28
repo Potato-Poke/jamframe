@@ -65,7 +65,7 @@ then puts back what was there when the music stops.
 ## Quick start
 
 ```sh
-git clone https://github.com/jcannon23/jamframe.git && cd jamframe
+git clone https://github.com/Potato-Poke/jamframe.git && cd jamframe
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python watch.py
 ```
