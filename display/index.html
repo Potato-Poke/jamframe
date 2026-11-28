@@ -13,7 +13,7 @@
   /* Caption under the cover, like the label of a print. --s is the cover's edge, --f the text scale. */
   #cap { position: fixed; left: calc(50vw - var(--s) / 2); width: var(--s); top: calc(50vh + var(--s) / 2 + calc(2.2 * var(--u)));
          opacity: 0; transition: opacity 0.9s, color 2s; font-family: "Iowan Old Style", Palatino, Georgia, serif;
-         font-size: calc(var(--f) * calc(1 * var(--u))); text-align: center; }
+         font-size: calc(var(--f) * var(--n, 1) * calc(1 * var(--u))); text-align: center; }
   #cap.plate { background: #faf6ec; padding: calc(1.2 * var(--u)) 0; margin-top: calc(1.5 * var(--u));
                box-shadow: calc(2 * var(--u)) calc(2 * var(--u)) 0 #1a142c; }     /* Pop art: a label cut like the cover's border */
   #cap div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -67,6 +67,9 @@
             font-family: "Iowan Old Style", Palatino, Georgia, serif; }
   #corner .time { font-size: calc(4.4 * var(--u)); line-height: 1.1; }
   #corner .wx { font-size: calc(2.2 * var(--u)); margin-top: calc(0.6 * var(--u)); opacity: 0.8; }
+  /* Night: the words and corners shrink to 0.8 (--n); the caption takes it in --f's place, the rest through their unit. */
+  body.night { --n: 0.8; }
+  #lyr, #corner, #next, #station { --u: calc(min(1vh, 1.351vw) * var(--k, 1) * var(--n, 1)); }
 </style>
 <canvas id="c"></canvas>
 <canvas id="w"></canvas>
@@ -86,7 +89,7 @@ const corner = document.getElementById('corner'), next = document.getElementById
 const MATS = { paper: [232, 226, 215], white: [240, 239, 235], charcoal: [46, 44, 41] }, SHADE = [60, 54, 46];
 const SIZES = { small: 0.8, medium: 1, large: 1.3 };
 let look = { caption: true, align: 'center', fields: ['title', 'artist', 'album'], size: 'medium', mute: 0.5,
-             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', scale: 1 };
+             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', scale: 1, night: false };
 let W, H, U, S, X, Y;       // canvas size, the unit sizes are worked out from (see --u), cover edge and position
 let ox = 0, oy = 0;         // burn-in shift, as a share of screen height
 
@@ -175,7 +178,7 @@ function back(a, b, t) {
   g.save(); style.edge(t < 0.5 ? a : b); g.fillRect(X, Y, S, S); g.restore();
 }
 
-function scene(c) { back(c, c, 0); g.drawImage(c.img, X, Y); }
+function scene(c) { if (c.wall) return drawWall(c, performance.now() / 1000); back(c, c, 0); g.drawImage(c.img, X, Y); }
 
 // ---- Styles. prep(c, img) readies a cover's backdrop (c.bg) and the colour text reads against (c.mat);
 // draw(c, now) paints the whole screen behind the cover; edge(c) sets how the cover sits on it.
@@ -221,6 +224,37 @@ const STYLES = {
       g.save(); g.translate(W / 2 + Math.sin(a) * W * 0.05, H / 2 + Math.cos(a * 0.8) * H * 0.05);
       g.rotate(Math.sin(now / 53) * 0.1); g.scale(k, k);
       g.drawImage(c.bg, -D / 2, -D / 2, D, D); g.restore();
+    },
+    edge() { g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = U * 0.05; g.shadowOffsetY = U * 0.015; },
+  },
+  // Snow: a darker blur of the cover, with flakes drifting down over the backdrop (the cover is drawn on top of them).
+  snow: {
+    prep(c, img) {
+      STYLES.blur.prep(c, img);
+      const x = c.bg.getContext('2d'); x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(0, 0, 192, 192);     // about 45% bright all told
+      c.mat = mix(c.avg, [0, 0, 0], 0.7);
+      let seed = hash(c.url) || 1;                           // flakes are seeded from the cover, so they are stable
+      const r = () => { seed = Math.imul(seed, 1664525) + 1013904223 >>> 0; return seed / 4294967296; };
+      c.sprites = [[255, 255, 255], ...c.cols.map(col => mix(col, [255, 255, 255], 0.85))].map(col => {
+        const s = canvas(32, 32), sx = s.getContext('2d'), gr = sx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        gr.addColorStop(0, `rgba(${col},1)`); gr.addColorStop(0.4, `rgba(${col},0.7)`); gr.addColorStop(1, `rgba(${col},0)`);
+        sx.fillStyle = gr; sx.fillRect(0, 0, 32, 32); return s;
+      });
+      c.flakes = Array.from({ length: 300 }, () => {
+        const z = r();                                       // z: 0 far (small, slow, faint) to 1 near
+        return { x: r(), y: r(), size: 0.003 + 0.007 * z, fall: 0.012 + 0.03 * z, sway: 0.01 + 0.02 * r(), rate: 0.2 + 0.4 * r(),
+                 phase: r() * 6.3, alpha: 0.35 + 0.5 * z, tint: r() < 0.65 ? 0 : 1 + (r() * 5 | 0) };
+      });
+    },
+    draw(c, now) {
+      STYLES.blur.draw(c, now);
+      const A = g.globalAlpha;
+      for (const f of c.flakes) {                            // 300 small sprite blits, nothing else
+        const d = f.size * H * 2, y = ((f.y + now * f.fall) % 1) * (H + 2 * d) - d;
+        g.globalAlpha = A * f.alpha;
+        g.drawImage(c.sprites[f.tint], f.x * W + Math.sin(now * f.rate + f.phase) * f.sway * W - d / 2, y - d / 2, d, d);
+      }
+      g.globalAlpha = A;
     },
     edge() { g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = U * 0.05; g.shadowOffsetY = U * 0.015; },
   },
@@ -294,6 +328,39 @@ const STYLES = {
     edge(c) { g.shadowColor = rgb(c.cols[0]); g.shadowBlur = U * 0.06; },
   },
 };
+
+// ---- The wall: after the music, rows of the covers played, sliding slowly past each other.
+// A wall is a pseudo-cover (wall: true) so it fades in and out like one; scene() draws it with drawWall().
+const wallImgs = new Map();      // covers already loaded, kept for the next wall
+async function loadWall(urls) {
+  const T = W >= H ? H / 4 : W / 3, gap = Math.max(2, Math.round(T * 0.04)), ts = Math.round(T - gap), m = look.mute;
+  const tiles = (await Promise.all(urls.map(async url => {
+    try {
+      if (!wallImgs.has(url)) { const img = new Image(); img.src = url; await img.decode(); wallImgs.set(url, img); }
+      const c = canvas(ts, ts), x = c.getContext('2d');          // muted like a print
+      x.filter = `saturate(${100 - 90 * m}%) contrast(${100 - 36 * m}%)`; x.drawImage(wallImgs.get(url), 0, 0, ts, ts); x.filter = 'none';
+      x.fillStyle = `rgba(128,120,108,${0.16 * m})`; x.fillRect(0, 0, ts, ts);
+      return c;
+    } catch (e) { return null; }
+  }))).filter(Boolean);
+  if (tiles.length < 2) throw new Error('wall: covers did not load');
+  const vig = canvas(192, 108), vx = vig.getContext('2d'), gr = vx.createRadialGradient(96, 54, 20, 96, 54, 112);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.65)');       // a soft dark vignette, scaled up when drawn
+  vx.fillStyle = gr; vx.fillRect(0, 0, 192, 108);
+  return { url: 'wall', wall: true, urls, T, ts, tiles, vig, mat: [0, 0, 0], dark: true };
+}
+
+// About 4 rows on a landscape screen; each slides sideways, the next one the other way. Per frame: a fill, about
+// 40 tile blits and one vignette blit.
+function drawWall(c, now) {
+  const { T, ts, tiles } = c, n = tiles.length, rows = Math.ceil(H / T - 0.01), top = (H - rows * T) / 2, pad = (T - ts) / 2;
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  for (let r = 0; r < rows; r++) {
+    const s = now * T / 30 * (r % 2 ? 1 : -1), base = Math.floor(s / T), off = s - base * T;
+    for (let i = -1; (i - 1) * T < W; i++) g.drawImage(tiles[(((i - base + r * 3) % n) + n) % n], i * T + off + pad, top + r * T + pad);
+  }
+  g.drawImage(c.vig, 0, 0, W, H);
+}
 
 // The screen with no music: black, or an empty mat for the clock to sit on.
 const idleColor = () => look.idle === 'clock' ? paper() : [0, 0, 0];
@@ -446,7 +513,7 @@ function tick() {
   clock.style.opacity = !shown && !busy && look.idle === 'clock' ? 1 : 0;
   corner.querySelector('.time').textContent = time;
   weatherInto(corner.querySelector('.wx'), false);
-  corner.style.opacity = shown && !busy && !wanted.art && look.idle === 'last' ? 1 : 0;
+  corner.style.opacity = shown && !shown.wall && !busy && !wanted.art && look.idle === 'last' ? 1 : 0;
 }
 
 // The caption fades out, changes, and fades back in. Hidden while a cover is animating.
@@ -549,7 +616,7 @@ function lyricTick() {
 // Nothing here hears the music. Each song gets a tempo and a character from its name, and beats are counted
 // from the song's position, so the waves keep time with themselves, differ song to song, and stop on pause.
 const wv = document.getElementById('w'), wg = wv.getContext('2d');
-let level = 0, lastWave = 0, song = { key: '', bpm: 100, seed: 1 };
+let level = 0, calm = 0, lastWave = 0, song = { key: '', bpm: 100, seed: 1 };
 let spin = 0, turned = 0;        // the record under the Grooves style: how fast it turns (0 - 1), and how far it has
 
 function hash(text) { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
@@ -676,13 +743,14 @@ function waves(now) {
   song.bpm = wanted.bpm || song.made;        // the song's real tempo once the server has found it, till then one of its own
   const on = look.waves !== 'off' && shown && wanted.art && basePos !== null;
   level += ((on ? 1 : 0) - level) * (on ? 0.05 : 0.012);    // ease in when music starts, linger as it stops
+  calm += ((look.night ? 1 : 0) - calm) * 0.05;          // night: half the level and half the speed, eased in
   spin = Math.max(0, Math.min(1, spin + (on ? 0.03 / 2.5 : -0.03 / 4)));           // up to speed in 2.5 s, down in 4
   turned += spin * 0.03 * Math.PI * 2 * 33.33 / 60;
   if (wv.width !== W || wv.height !== H) { wv.width = W; wv.height = H; }
   wg.clearRect(0, 0, W, H);
   if (level < 0.01 || !shown || !WAVES[look.waves]) return;
   wg.globalAlpha = 1; wg.lineCap = 'round'; wg.strokeStyle = paint();
-  WAVES[look.waves](basePos === null ? performance.now() / 1000 : at(), Math.hypot(W, H) / 2 - S / 2, U * 0.12, level * look.wave_level * 1.5);
+  WAVES[look.waves](basePos === null ? performance.now() / 1000 : at(), Math.hypot(W, H) / 2 - S / 2, U * 0.12 * (1 - 0.5 * calm), level * look.wave_level * 1.5 * (1 - 0.5 * calm));
   wg.globalAlpha = 1; wg.clearRect(X, Y, S, S);
 }
 requestAnimationFrame(waves);
@@ -691,7 +759,7 @@ requestAnimationFrame(waves);
 let livedAt = 0;
 function live(now) {
   requestAnimationFrame(live);
-  if (busy || !shown || !shown.bg || !STYLES[look.style] || now - livedAt < 33) return;
+  if (busy || !shown || !(shown.wall || (shown.bg && STYLES[look.style])) || now - livedAt < 33) return;
   livedAt = now; frame(null, shown, 'fade', 1);
 }
 requestAnimationFrame(live);
@@ -701,22 +769,26 @@ async function sync() {
   const want = wanted;
   const demo = want.play !== played && played !== undefined && shown && want.demo;
   played = want.play;
-  const keep = !want.art && look.idle === 'last' && shown;      // music over, cover stays up
-  if (!demo && (want.art === shownArt || keep)) return keep || label(want);
+  const wallKey = want.art ? null : Array.isArray(want.wall) && want.wall.length >= 2 ? 'wall:' + want.wall.join('|') : null;
+  const key = want.art || wallKey;                               // what should be up: a cover, a wall or nothing
+  const keep = !key && look.idle === 'last' && shown && !shown.wall;      // music over, cover stays up (a wall that ended fades out)
+  if (!demo && (key === shownArt || keep)) return keep || label(want);
   busy = true;
-  cap.style.opacity = 0; tick();
+  if (demo || !want.art) cap.style.opacity = 0;
+  tick();
   try {
     if (demo) {                                        // "play it now": previous cover to this one, again
       const from = want.from && want.from !== shownArt ? await load(want.from) : shown;
       await run(from, shown, want.demo.transition, want.demo.seconds);
     } else {
-      const next = want.art ? await load(want.art) : null;
+      const next = want.art ? await load(want.art) : wallKey ? await loadWall(want.wall) : null;
+      if (want.art) await startTime(want.at);          // rooms change together: wait for the server's start time
       await run(shown, next, want.transition, shown && next ? want.seconds : 3);
-      shown = next; shownArt = want.art;
+      shown = next; shownArt = key;
     }
   } catch (e) {
     console.error(e);
-    if (!demo) shownArt = want.art;   // a cover that won't load: keep what is up, wait for the next track
+    if (!demo) shownArt = key;   // a cover that won't load: keep what is up, wait for the next track
   }
   busy = false;
   if (stale) await redo();
@@ -724,12 +796,23 @@ async function sync() {
   sync();                    // the track may have changed again while this one was animating
 }
 
+// Wait for the server's start time for a new cover (at, in the server's clock; skew maps it to ours), never more
+// than 4 s. The caption fades out in the last 0.9 s of the wait, as it always has before a change.
+let skew = 0;
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+async function startTime(at) {
+  const wait = typeof at === 'number' ? Math.min(4000, at * 1000 - skew - Date.now()) : 0;
+  if (wait > 900) await sleep(wait - 900);
+  cap.style.opacity = 0;
+  if (wait > 0) await sleep(Math.min(wait, 900));
+}
+
 // Mute, mat or cover size changed: the cover has to be prepared again.
 async function redo() {
   if (busy) { stale = true; return; }
   busy = true; stale = false;
   resize();
-  try { if (shown) shown = await load(shown.url); } catch (e) { console.error(e); }
+  try { if (shown) shown = shown.wall ? await loadWall(shown.urls) : await load(shown.url); } catch (e) { console.error(e); }
   busy = false;
   still();
 }
@@ -739,9 +822,11 @@ async function poll() {
     wanted = await (await fetch('state' + location.search, { cache: 'no-store' })).json();
     const old = look, differs = keys => keys.some(k => JSON.stringify(old[k]) !== JSON.stringify(look[k]));
     look = Object.assign({}, look, wanted.look);
+    if (typeof wanted.now === 'number') skew = wanted.now * 1000 - Date.now();
     cap.style.textAlign = look.align;
     cap.style.setProperty('--f', SIZES[look.size] || 1);
-    document.body.style.filter = `brightness(${look.brightness})`;
+    document.body.classList.toggle('night', !!look.night);
+    document.body.style.filter = `brightness(${look.brightness})` + (look.night ? ' sepia(0.22) saturate(0.85)' : '');
     if (differs(['caption', 'fields'])) capKey = null;
     if (differs(['waves']) && !busy) still();
     setLyrics();

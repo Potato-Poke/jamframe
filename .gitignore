@@ -1,4 +1,5 @@
 .venv/
+.venv-records/
 vendor/
 __pycache__/
 settings.json

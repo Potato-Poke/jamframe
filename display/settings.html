@@ -77,6 +77,12 @@
   .room a { color: var(--accent); font-size: 14px; white-space: nowrap; }
   .note { color: var(--soft); font-size: 14px; margin: 6px 0 0; }
   .bad { color: #a23b2a; }
+  .room .note { white-space: pre-line; }
+  #remote .song { text-align: center; color: var(--soft); font-size: 14px; font-style: italic; margin: 0 0 10px; min-height: 21px; }
+  #remote .big { display: flex; gap: 10px; }
+  #remote .big button { flex: 1; min-height: 64px; font-size: 18px; border-radius: 8px; }
+  #remote .chips { margin-top: 12px; justify-content: center; }
+  #remote .chips span { padding: 12px 16px; }
 </style>
 <div id="wash"></div>
 <main>
@@ -93,6 +99,12 @@
     <div id="status">Loading…</div>
   </aside>
   <div id="pane">
+  <section id="remote" hidden>
+    <h2>Remote</h2>
+    <p class="song" id="r-song"></p>
+    <div class="big"><button data-do="previous">Previous</button><button data-do="pause" id="r-play">Pause</button><button data-do="next">Next</button></div>
+    <div class="chips" id="r-style" aria-label="Style"></div>
+  </section>
   <div id="own"></div>
   <div id="form"></div>
   <div id="house">
@@ -154,6 +166,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const pct = v => Math.round(v * 100) + '%';
 const NAMES = { rotate: 'Rotate', shuffle: 'Shuffle', develop: 'Develop', inmat: 'Dissolve', ink: 'Ink bleed', sleeve: 'Sleeve', fade: 'Fade' };
 const ONOFF = [[true, 'On'], [false, 'Off']];
+const STYLE_CHIPS = [['auto', 'Auto'], ['print', 'Print'], ['blur', 'Blur'], ['aurora', 'Aurora'], ['pop', 'Pop art'], ['kaleido', 'Kaleidoscope'], ['snow', 'Snow']];
 
 // Every look setting: [section, [controls]]. k is the setting ("night.from" reaches inside one).
 const SPEC = () => [
@@ -163,8 +176,8 @@ const SPEC = () => [
     { button: 'Play it now', act: play, note: 'Runs the chosen change on the screen above, with music playing.' },
   ]],
   ['Style', [
-    { k: 'style', chips: [['print', 'Print'], ['blur', 'Blur'], ['aurora', 'Aurora'], ['pop', 'Pop art'], ['kaleido', 'Kaleidoscope']],
-      note: 'Print: the cover faded on a mat, as below. Blur: the cover blown up and blurred behind itself, as CarPlay does. Aurora: the cover’s colours as light moving across a dark screen. Pop art: rows of the cover screen-printed in loud inks. Kaleidoscope: the cover turning in mirrored slices. All but Print show the cover in its full colour and move slowly; a Frame gets a still of each.' },
+    { k: 'style', chips: STYLE_CHIPS,
+      note: 'Auto: picks a style for each cover. Print: the cover faded on a mat, as below. Blur: the cover blown up and blurred behind itself, as CarPlay does. Aurora: the cover’s colours as light moving across a dark screen. Pop art: rows of the cover screen-printed in loud inks. Kaleidoscope: the cover turning in mirrored slices. Snow: a dark blur with snow drifting down behind the cover. All but Print show the cover in its full colour and move slowly. A Frame gets a still of each.' },
   ]],
   ['Print', [
     { k: 'mute', name: 'Fading', range: [0, 1, 0.05], fmt: pct },
@@ -202,7 +215,8 @@ const SPEC = () => [
   ]],
   ['Screen', [
     { k: 'brightness', name: 'Brightness', range: [0.05, 1, 0.05], fmt: pct },
-    { k: 'night.on', name: 'Dim at night', chips: ONOFF },
+    { k: 'night.on', name: 'Dim at night', chips: ONOFF,
+      note: 'In these hours the screen is dimmed to the night brightness, the picture is warmed, the waves are calmer and the words are a little smaller.' },
     { k: 'night.from', name: 'From', time: 1 }, { k: 'night.to', name: 'Until', time: 1 },
     { k: 'night.brightness', name: 'Night brightness', range: [0.05, 1, 0.05], fmt: pct },
     { k: 'shift', name: 'Burn-in shift', chips: ONOFF, note: 'Moves the picture a few pixels every few minutes.' },
@@ -211,6 +225,8 @@ const SPEC = () => [
     { k: 'grace', name: 'Wait', range: [0, 600, 15], fmt: v => v < 60 ? v + ' s' : (v / 60) + ' min' },
     { k: 'idle', name: 'Then show', chips: [['black', 'Black'], ['last', 'The last cover'], ['clock', 'A clock']],
       note: 'The last cover keeps the time in a corner. Both show the weather when it is on (set up under All rooms).' },
+    { k: 'wall', name: 'Then a wall', chips: [[0, 'Off'], [1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min']],
+      note: 'After the music: a wall of the covers played, for this long, before the screen goes to the choice above. Needs at least two covers.' },
     { k: 'clock', name: 'Clock face', chips: [['classic', 'Classic'], ['modern', 'Modern'], ['analog', 'Analog'], ['words', 'In words']] },
   ]],
   ['Quiet hours', [
@@ -274,6 +290,7 @@ function render() {
     .map(([title, controls]) => el('section', {}, el('h2', { textContent: title }), ...controls.map(control))));
   $('house').hidden = tab !== 'home';
   own();
+  remote(); remoteStyles();
   const names = Object.keys(conf.rooms);
   $('scope').replaceChildren(...[null, ...names].map(name =>
     el('option', { value: name || '', textContent: name || 'All rooms', selected: name === scope })));
@@ -285,6 +302,23 @@ function render() {
 function shownRoom() {
   const names = Object.keys(conf.rooms);
   return scope || names.find(n => state && state[n] && state[n].playing) || names[0];
+}
+
+// The phone's remote, for the room picked above: only for a Sonos room. Its style chips are the Style setting, for that room.
+function remote() {
+  const s = scope && state && state[scope];
+  $('remote').hidden = !(s && s.remote);
+  if (!s) return;
+  $('r-song').textContent = s.playing ? `${s.playing.title || 'Music'}${s.playing.artist ? ' · ' + s.playing.artist : ''}` : 'Nothing playing';
+  $('r-play').textContent = s.playing ? 'Pause' : 'Play'; $('r-play').dataset.do = s.playing ? 'pause' : 'play';
+}
+
+function remoteStyles() {
+  $('r-style').replaceChildren(...STYLE_CHIPS.map(([value, text]) => {
+    const input = el('input', { type: 'radio', name: 'rstyle', checked: form.style === value });
+    input.onchange = () => { put('style', value); save(); render(); };
+    return el('label', {}, input, el('span', { textContent: text }));
+  }));
 }
 
 function preview() {
@@ -380,6 +414,15 @@ async function play() {
   status.textContent = 'Playing it on the screen above.';
 }
 
+// A quiet second line on a room's row: where its music comes from, and what the TV app last said.
+const ago = t => t < 90 ? Math.round(t) + ' s' : t < 5400 ? Math.round(t / 60) + ' min' : Math.round(t / 3600) + ' h';
+function health(s) {
+  if (!s) return '';
+  const parts = [s.source ? 'Playing from ' + s.source : '',
+    s.seen == null ? '' : `TV app: ${s.seen < 15 ? (s.up ? 'screen up, ' : 'no screen, ') : ''}${s.seen < 15 ? 'asked ' : 'last asked '}${ago(s.seen)} ago`].filter(Boolean);
+  return parts.length ? '\n' + parts.join(' · ') : '';
+}
+
 // What each room is doing, under the preview and on its row.
 async function watch() {
   try { state = await (await fetch('status', { cache: 'no-store' })).json(); } catch (e) { state = null; }
@@ -387,13 +430,14 @@ async function watch() {
     : s.error ? 'Problem: ' + s.error
     : !s.speaker ? `No Sonos or Control4 room called “${name}” found yet.`
     : (s.playing ? `Playing ${s.playing.title || 'music'}${s.playing.artist ? ' by ' + s.playing.artist : ''}` : 'Nothing playing')
-      + (s.tv ? ' · art TV' : s.app ? ' · TV app connected' : '');
+      + (s.tv ? ' · art TV' : '');
   const room = shownRoom();
   preview();
+  remote();
   $('now').textContent = room ? room + ': ' + say(room, state && state[room]) : 'Add a room below to start.';
   for (const row of $('rooms').children) {
     const name = row.querySelector('input').value.trim();
-    row.lastChild.textContent = name ? say(name, state && state[name]) : '';
+    row.lastChild.textContent = name ? say(name, state && state[name]) + health(state && state[name]) : '';
     row.lastChild.className = 'note' + (state && state[name] && (state[name].error || !state[name].speaker) ? ' bad' : '');
   }
   try {
@@ -444,6 +488,11 @@ async function watch() {
   $('sp-id').value = conf.spotify.client_id; $('sp-id').onchange = () => save(true);
   $('sp-connect').onclick = () => { location.href = `http://127.0.0.1:${location.port}/spotify/login`; };   // Spotify only sends people back to this exact address
   $('sp-off').onclick = async () => { await send('spotify', { action: 'disconnect' }); watch(); };
+  for (const b of $('remote').querySelectorAll('.big button')) b.onclick = async () => {
+    const r = await send('remote', { room: scope, action: b.dataset.do });
+    status.className = r.ok ? '' : 'bad'; status.textContent = r.ok ? '' : r.statusText || 'That did not work.';
+    setTimeout(watch, 700);
+  };
   for (const b of $('spot').children) b.onclick = async () => {
     const r = await send('spotify', { action: b.dataset.do });
     status.className = r.ok ? '' : 'bad'; status.textContent = r.ok ? '' : 'Spotify did not take that.';

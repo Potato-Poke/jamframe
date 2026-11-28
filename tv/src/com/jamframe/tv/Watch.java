@@ -13,6 +13,9 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.util.Log;
 import android.os.IBinder;
 import android.os.PowerManager;
 
@@ -29,8 +32,13 @@ import java.net.URL;
  */
 public class Watch extends Service implements Runnable {
     static volatile boolean dismissed;   // someone closed the screen during this run of music
+    static volatile boolean installed;   // the installer opened the screen: it closes when the room is quiet, like ours
     volatile boolean running, dreaming;
-    boolean opened;                      // the screen that is up is one we opened
+    boolean heard;                       // the watcher has said "show" while the screen is up: it may close the screen
+    int failed;                          // rounds in a row that could not reach the saved server
+    NsdManager.DiscoveryListener finder; // set while looking for the watcher on the network
+    long findStart;
+    boolean resolving;
     String front;                        // package of the app in front, as far as usage events have told us
     long checked;                        // usage events are read from here on
 
@@ -89,21 +97,86 @@ public class Watch extends Service implements Runnable {
     }
 
     void step() throws Exception {
-        String url = url(getSharedPreferences("jamframe", MODE_PRIVATE), "/state");
-        if (url == null) return;
-        boolean music = !new JSONObject(get(url)).isNull("art");
-        if (!music) dismissed = false;
+        SharedPreferences prefs = getSharedPreferences("jamframe", MODE_PRIVATE);
         Main screen = Main.showing;
-        if (music && screen == null && !dismissed && free()) {
+        String url = url(prefs, "/state");
+        if (url != null) url += "&up=" + (screen != null ? 1 : 0);
+        if (finder != null && System.currentTimeMillis() - findStart > 15000) stopFinding();
+        if (url == null) {
+            if (prefs.getString("room", null) != null) find();
+            return;
+        }
+        JSONObject state;
+        try {
+            state = new JSONObject(get(url));
+            failed = 0;
+        } catch (Exception e) {
+            if (++failed >= 5) find();
+            throw e;
+        }
+        boolean show = state.has("show") ? state.optBoolean("show") : !state.isNull("art");
+        if (!show) dismissed = false;
+        if (screen == null) heard = false;
+        else if (show || installed) { heard = true; installed = false; }
+        if (show && screen == null && !dismissed && free()) {
             // the screen itself asks to be turned on; this wakes a sleeping TV so that it can
             PowerManager power = getSystemService(PowerManager.class);
             power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "jamframe:show")
                     .acquire(10000);
             startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            opened = true;
-        } else if (!music && screen != null && opened) {
-            opened = false;
+            heard = true;
+        } else if (!show && screen != null && heard) {
+            heard = false;
             screen.runOnUiThread(screen::close);
+        }
+    }
+
+    /** Looks for the watcher (_jamframe._tcp) on the network and saves the first one found as the server. */
+    void find() {
+        if (finder != null) return;
+        NsdManager nsd = getSystemService(NsdManager.class);
+        findStart = System.currentTimeMillis();
+        resolving = false;
+        finder = new NsdManager.DiscoveryListener() {
+            @Override public void onDiscoveryStarted(String type) { }
+            @Override public void onDiscoveryStopped(String type) { }
+            @Override public void onStartDiscoveryFailed(String type, int code) { stopFinding(); }
+            @Override public void onStopDiscoveryFailed(String type, int code) { }
+            @Override public void onServiceLost(NsdServiceInfo info) { }
+            @Override
+            public void onServiceFound(NsdServiceInfo info) {
+                synchronized (Watch.this) {
+                    if (resolving) return;
+                    resolving = true;
+                }
+                nsd.resolveService(info, new NsdManager.ResolveListener() {
+                    @Override public void onResolveFailed(NsdServiceInfo i, int code) { resolving = false; }
+                    @Override
+                    public void onServiceResolved(NsdServiceInfo i) {
+                        String server = "http://" + i.getHost().getHostAddress() + ":" + i.getPort();
+                        getSharedPreferences("jamframe", MODE_PRIVATE).edit().putString("server", server).apply();
+                        Log.i("jamframe", "found the watcher at " + server);
+                        failed = 0;
+                        stopFinding();
+                    }
+                });
+            }
+        };
+        try {
+            nsd.discoverServices("_jamframe._tcp.", NsdManager.PROTOCOL_DNS_SD, finder);
+        } catch (Exception e) {
+            finder = null;
+        }
+    }
+
+    synchronized void stopFinding() {
+        NsdManager.DiscoveryListener listener = finder;
+        finder = null;
+        if (listener == null) return;
+        try {
+            getSystemService(NsdManager.class).stopServiceDiscovery(listener);
+        } catch (Exception e) {
+            // already stopped
         }
     }
 
@@ -140,6 +213,7 @@ public class Watch extends Service implements Runnable {
     @Override
     public void onDestroy() {
         running = false;
+        stopFinding();
         unregisterReceiver(dreams);
         super.onDestroy();
     }

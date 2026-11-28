@@ -18,22 +18,27 @@ with a browser, and runs on any always-on computer in the house.
   paper grain. Mat in paper, white, charcoal, or the cover's own colour.
 - **A caption like a gallery label.** Song, artist and album under the cover; optionally the playlist or radio
   channel, and a heart on songs you've liked.
-- **Five styles.** Print (above); Blur, the cover blown up and blurred behind itself as CarPlay does; Aurora,
-  the cover's colours as light moving across a dark screen; Pop art, rows of the cover screen-printed in loud
-  inks; Kaleidoscope, the cover turning in mirrored slices. A Samsung Frame gets a still of each.
+- **Six styles, or Auto.** Print (above); Blur, the cover blown up and blurred behind itself as CarPlay does;
+  Aurora, the cover's colours as light moving across a dark screen; Pop art, rows of the cover screen-printed in
+  loud inks; Kaleidoscope, the cover turning in mirrored slices; Snow, a dark blur with snow drifting down behind
+  the cover. **Auto** picks one for each cover from its brightness, colour and detail: Dark Side of the Moon
+  gets Blur, Abbey Road a Print, the Velvet Underground's banana Pop art. A Samsung Frame gets a still of each.
 - **Animated changes.** Develop (a darkroom print coming up), Dissolve, Ink bleed, Sleeve (the cover slides out
   of the mat) and Fade. Rotate through them, shuffle, or pin one.
 - **Lyrics**, in four styles: large and faint either side of the cover, a column in the margin, one line, or
   typed out as it's sung.
 - **Sound waves off the cover**, in five styles, coloured by the cover's own edges and moving at the song's
   tempo. In Grooves the mat becomes a record that spins up as a song starts and winds down as it stops.
+- **A wall of what was played** when the music stops: the covers of the last few hours in slowly sliding rows,
+  for a few minutes before the screen goes back to what it was doing.
 - **A clock and the weather** for when nothing is playing, in four faces; or keep the last cover up with the
   time in a corner; or go dark.
 
 **The music**
 
 - **Each room on its own.** Music in one room changes that room's screen only; rooms sharing a stream show the
-  same cover. A room with a screen can also show the music of a neighbour that has none.
+  same cover, and change to the next one at the same moment. A room with a screen can also show the music of
+  a neighbour that has none.
 - **Sonos, Control4 or HomePod**, whichever plays your music. All at once is fine.
 - **Any source**: Spotify, AirPlay from a phone, SiriusXM and other radio (the song's cover rather than the
   channel logo, with the channel in a corner).
@@ -45,9 +50,12 @@ with a browser, and runs on any always-on computer in the house.
 **The house**
 
 - **A settings page for your phone, tablet or laptop**, with a live preview of each room. Anything can be set
-  for one room only.
-- **Stays out of the way.** Never takes a screen from someone watching TV, ignores the TV's own sound, dims at
-  night, keeps quiet hours, and can wake a sleeping Frame only if you allow it.
+  for one room only. It doubles as a remote: play, pause and skip a Sonos room, and change its style.
+- **Says when something is wrong.** Each room's row tells where its music is coming from, when its TV last
+  checked in, and the last error.
+- **Stays out of the way.** Never takes a screen from someone watching TV, ignores the TV's own sound, keeps
+  quiet hours, and can wake a sleeping Frame only if you allow it. At night it dims, warms the picture, calms
+  the waves and shrinks the words.
 - **Sized for the TV it's on.** Tell it each TV's size and a print is as big in real inches on the 85-inch as
   on the 65-inch.
 
@@ -70,6 +78,7 @@ then puts back what was there when the music stops.
 ```sh
 git clone https://github.com/Potato-Poke/jamframe.git && cd jamframe
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv-records && .venv-records/bin/pip install -r requirements-records.txt   # only for records
 .venv/bin/python watch.py
 ```
 
@@ -86,7 +95,7 @@ undoes both.
 |---|---|---|---|
 | Anything with a browser | Open the room's page full screen | Everything, animated | Works |
 | Samsung Frame | Its own art mode, over the home network. Nothing to install | A still: print and caption | Works, on a 2020 Frame |
-| Google TV (TCL, Hisense, …) | The **JamFrame TV app** (`tv/`), which opens the room's page when music starts | Everything, animated | Written and builds; not yet run on a TV |
+| Google TV (TCL, Hisense, …) | The **JamFrame TV app** (`tv/`), which opens the room's page when music starts | Everything, animated | Works, on a Hisense CanvasTV |
 | TCL art TV | [BetterFrame](https://github.com/spinogrizz/betterframe), a replacement art mode | A still: print and caption | Written; not yet run on a TV |
 
 Stills follow the same settings as the animated page: style, fading, mat, cover size, grain, caption and TV size.
@@ -116,7 +125,20 @@ the screen with no extra mat, the change does not flash, and brightness matches 
 `scripts/install-tv.sh <TV address> "<room name>"` builds the app and installs it over the TV's debugging
 connection (Settings → System → About → press "Android TV OS build" seven times, then Developer options → USB
 debugging). The app shows the room's page when music starts, only if the TV is asleep, on its screensaver or
-on its home screen, and stays away if you dismiss it. Tried on a Hisense CanvasTV (Android 12).
+on its home screen, and stays away if you dismiss it. When the music is over (after the wait and the wall of
+covers) the watcher tells the app, and the screen closes, however it was opened. Tried on a Hisense CanvasTV
+(Android 12).
+
+The watcher announces itself on the home network, so if the computer's address changes the app finds it again
+by itself within half a minute.
+
+### A tablet (Fully Kiosk)
+
+A wall tablet can show a room's page as its screensaver: in [Fully Kiosk](https://www.fully-kiosk.com),
+Settings → Screensaver, set **Screensaver Wallpaper URL** to `http://<this-computer>:8765/?room=<room name>`,
+leave the playlist empty, set the screensaver brightness to full and pick a timer. The tablet shows the song
+while it sits idle; a tap brings back the app beneath, and the cover returns when it goes idle again. Not yet
+tried on a real tablet.
 
 ### TCL art TV
 
@@ -171,7 +193,9 @@ passage. Cover, caption, lyric timing and tempo all follow.
 - A record is only on the network **while a second room is playing it too**. Played in its own room alone, the
   sound never leaves that room's amplifier.
 - Shazam is reached through the open-source [shazamio](https://github.com/shazamio/ShazamIO) library, not a
-  service Shazam offers to other programs. It may stop working without notice.
+  service Shazam offers to other programs. It may stop working without notice. It needs an older library than
+  the HomePod support does, so it has an environment of its own, `.venv-records`; `scripts/install-mac.sh`
+  makes it.
 - Joining Control4's audio is undocumented, and doing it wrongly interrupts playback. How it works, and what
   to avoid, is in [docs/control4-audio-notes.md](docs/control4-audio-notes.md).
 
@@ -200,17 +224,18 @@ slower than the living room.
 
 | Tab | Section | Controls |
 |---|---|---|
-| Style & caption | Style | Print, Blur, Aurora, Pop art, Kaleidoscope |
+| Remote | | Play, pause, skip and style for the room picked, when it has a Sonos speaker |
+| Style & caption | Style | Auto, Print, Blur, Aurora, Pop art, Kaleidoscope, Snow |
 | | Print | Fading, cover size, mat, paper grain |
 | | Caption | On or off; song, artist, album, playlist or channel, a heart if liked; position; size; radio station badge; up next |
 | Motion & lyrics | Cover change | Style, length, and **Play it now** to try one |
 | | Lyrics | Off, Backdrop, Margin, Line, Typewriter |
 | | Sound waves | Off, Ripples, Grooves, Pressed, Rays, Strings; strength; colour from the cover's edges or one ink |
 | Screen & idle | TV size | The TV's size in inches; wake the TV; same real size on every TV |
-| | Screen | Brightness, dimming at night, burn-in shift |
-| | When the music stops | How long to wait; then black, the last cover with the time in a corner, or a clock in one of four faces |
+| | Screen | Brightness, night mode (dimmer, warmer, calmer, smaller words), burn-in shift |
+| | When the music stops | How long to wait; a wall of the covers played, for up to ten minutes; then black, the last cover with the time in a corner, or a clock in one of four faces |
 | | Quiet hours | Hours in which nothing is shown |
-| Home & accounts | Rooms | Room name, its art TV's kind and address, other rooms whose music it also shows; status of each |
+| Home & accounts | Rooms | Room name, its art TV's kind and address, other rooms whose music it also shows; what each is playing, from where, and when its TV last checked in |
 | | Control4, Spotify | Connect, disconnect; which Control4 sources are named by ear; playback buttons |
 | | Weather | On or off, place, °F or °C |
 | | Never show | Line-in and radio stations |

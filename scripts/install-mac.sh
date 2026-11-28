@@ -13,6 +13,10 @@ app="$HOME/Applications/JamFrame.app"
 launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null || true
 if [ "$1" = "remove" ]; then rm -rf "$plist" "$app"; echo "removed"; exit 0; fi
 [ -x "$here/.venv/bin/python" ] || { echo "no $here/.venv: create it and pip install -r requirements.txt first"; exit 1; }
+if [ ! -x "$here/.venv-records/bin/python" ]; then      # Shazam, for naming records: kept apart (see recognise.py)
+  "$here/.venv/bin/python" -c "import sys; print(sys.base_prefix)" | xargs -I{} "{}/bin/python3" -m venv "$here/.venv-records"
+  "$here/.venv-records/bin/pip" install -q -r "$here/requirements-records.txt"
+fi
 
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$plist" <<PLIST

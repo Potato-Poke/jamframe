@@ -4,8 +4,9 @@
 # then Developer options > USB debugging on. Accept the prompt the TV shows on first connection.
 # Usage: scripts/install-tv.sh <TV address> "<Sonos room name>" [watcher address]
 #   e.g. scripts/install-tv.sh 192.168.1.60 "Game Room"
+#   The watcher address is optional: if the Mac's address changes later, the app finds the watcher itself.
 set -e
-[ $# -ge 2 ] || { sed -n 2,7p "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n 2,8p "$0"; exit 1; }
 here=$(cd "$(dirname "$0")/.." && pwd)
 adb=$(command -v adb || echo "$HOME/jamframe-tools/sdk/platform-tools/adb")
 tv="$1:5555"; room="$2"
@@ -17,4 +18,4 @@ server=${3:-http://$(ipconfig getifaddr en0 || ipconfig getifaddr en1):8765}
 "$adb" -s "$tv" shell appops set com.jamframe.tv SYSTEM_ALERT_WINDOW allow
 "$adb" -s "$tv" shell appops set com.jamframe.tv GET_USAGE_STATS allow
 "$adb" -s "$tv" shell am start -n com.jamframe.tv/.Main --es server "$server" --es room "'$room'"
-echo "installed: the TV now shows '$room' from $server"
+echo "installed: the TV shows '$room' from $server while music plays there (nothing playing: it closes in a few seconds)"

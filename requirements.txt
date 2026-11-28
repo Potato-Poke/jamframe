@@ -1,5 +1,5 @@
 soco
 Pillow
 samsungtvws
-shazamio
-pyatv==0.14.5    # later versions need pydantic 2; shazamio needs 1
+pyatv               # HomePods; needs pydantic 2
+# shazamio (records) needs pydantic 1, so it has its own environment: see requirements-records.txt

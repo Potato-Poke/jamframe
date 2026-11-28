@@ -13,17 +13,23 @@ import json
 import os
 import random
 import re
+import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from treat import pick_style
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRANSITIONS = ["develop", "inmat", "ink", "sleeve", "fade"]
 # "print": a muted cover on a mat. The rest are drawn from the cover, in its full colour: "blur" (blown up and
-# blurred, as CarPlay does), "aurora" (its colours as moving light), "pop" (screen-printed rows), "kaleido".
-STYLES = ["print", "blur", "aurora", "pop", "kaleido"]
+# blurred, as CarPlay does), "aurora" (its colours as moving light), "pop" (screen-printed rows), "kaleido",
+# and "snow" (a dark blur with snow falling behind the cover). In settings, "auto" picks one for each cover.
+STYLES = ["print", "blur", "aurora", "pop", "kaleido", "snow"]
+LEAD = 2.5          # seconds between a cover arriving and its transition starting, so rooms can change together
+RECENT = 3 * 3600   # how far back the wall of covers goes
 FIELDS = ["title", "artist", "album"]
 CAPTION = FIELDS + ["source", "liked"]     # the last two come from Spotify: the playlist, and a heart on liked songs
 LYRICS = ["off", "backdrop", "margin", "line", "typewriter"]
@@ -42,7 +48,7 @@ LOOK = {                    # every one of these can be overridden per room
     "station": "logo",      # on radio, the station in a corner: "off", "name", or "logo" (its logo and name)
     "size": "medium",       # caption: "small", "medium", "large"
     "mute": 0.5,            # 0 = the cover as it is, 1 = a very faded print
-    "style": "print",       # what is behind the cover: one of STYLES
+    "style": "print",       # what is behind the cover: one of STYLES, or "auto" (picked from each cover)
     "mat": "paper",         # "paper", "white", "charcoal", or "cover" (tinted by the cover)
     "cover": 0.62,          # cover edge as a share of screen height
     "inches": 75,           # the TV's size, corner to corner: set per room
@@ -60,6 +66,7 @@ LOOK = {                    # every one of these can be overridden per room
     "waves": "off",         # sound waves coming off the cover while music plays: one of WAVES
     "wave_level": 0.6,      # how strong they are, 0.1 - 1
     "wave_color": "edges",  # "edges": each wave takes the colours along the cover's sides; "ink": one colour
+    "wall": 2,              # minutes after the music stops to show a wall of the covers played; 0 = off
 }
 DEFAULTS = {
     **LOOK,
@@ -75,7 +82,7 @@ DEFAULTS = {
     "by_ear": ["Turntable"],        # Control4 sources with no song of their own, named by listening: see recognise.py
 }
 REFERENCE = 75      # inches: the TV size the look settings are judged on when "same_size" is on
-PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "upnext", "station"]   # what a TV page needs
+PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "wall", "upnext", "station"]   # what a TV page needs
 
 number = lambda v, lo, hi: type(v) in (int, float) and lo <= v <= hi
 clock = lambda v: isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)
@@ -92,7 +99,7 @@ VALID = {
     "station": lambda v: v in ("off", "name", "logo"),
     "size": lambda v: v in ("small", "medium", "large"),
     "mute": lambda v: number(v, 0, 1),
-    "style": lambda v: v in STYLES,
+    "style": lambda v: v in STYLES + ["auto"],
     "mat": lambda v: v in ("paper", "white", "charcoal", "cover"),
     "cover": lambda v: number(v, 0.3, 0.8),
     "inches": lambda v: number(v, 20, 150),
@@ -112,6 +119,7 @@ VALID = {
     "waves": lambda v: v in WAVES,
     "wave_level": lambda v: number(v, 0.1, 1),
     "wave_color": lambda v: v in ("edges", "ink"),
+    "wall": lambda v: number(v, 0, 30),
     "rooms": lambda v: isinstance(v, dict) and all(
         isinstance(name, str) and 0 < len(name) <= 64
         and (tv is None or isinstance(tv, str) and re.fullmatch(r"(samsung:)?[A-Za-z0-9.-]{1,253}(:\d{1,5})?", tv))
@@ -163,7 +171,46 @@ def look(conf, now=None):
     scale: how much bigger or smaller than usual to draw, so that sizes match in real inches across TVs."""
     night = conf["night"]
     return dict({k: conf[k] for k in PAGE}, brightness=night["brightness"] if within(night, now) else conf["brightness"],
-                scale=round(REFERENCE / conf["inches"], 3) if conf["same_size"] else 1)
+                scale=round(REFERENCE / conf["inches"], 3) if conf["same_size"] else 1, night=bool(within(night, now)))
+
+
+_starts = {}        # cover URL -> when its transition starts (time.time()); shared, so rooms change together
+
+
+def start_for(url):
+    """When a transition to this cover should start: the same moment in every room that gets it within seconds."""
+    now = time.time()
+    for u in [u for u, t in _starts.items() if now - t > 60]:
+        del _starts[u]
+    if url not in _starts or not now - _starts[url] < 8:
+        _starts[url] = now + LEAD
+    return _starts[url]
+
+
+def advertise(port):
+    """Announce this watcher on the network (zeroconf) so the TV app can find it if this computer's address changes.
+    Never fatal: a failure prints one line."""
+    global _zeroconf
+    try:
+        from zeroconf import ServiceInfo, Zeroconf
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.168.1.1", 9))       # no packet is sent: this only finds our address on the network
+        except OSError:
+            probe.connect(("8.8.8.8", 9))
+        me = probe.getsockname()[0]
+        probe.close()
+        host = socket.gethostname().split(".")[0] or "mac"
+        info = ServiceInfo("_jamframe._tcp.local.", "JamFrame on %s._jamframe._tcp.local." % host, port=port,
+                           addresses=[socket.inet_aton(me)], server=host + ".local.")
+        _zeroconf = Zeroconf()
+        _zeroconf.register_service(info)
+        print("advertising as JamFrame on %s (%s:%d)" % (host, me, port), flush=True)
+    except Exception as e:
+        print("could not advertise on the network:", e, flush=True)
+
+
+_zeroconf = None
 
 
 class Display:
@@ -183,6 +230,10 @@ class Display:
         self.tv_seen = 0            # when the JamFrame TV app last asked for this room
         self.tempo = None           # beats a minute of the song playing, when wanted and found
         self.duration = None        # its length in seconds
+        self.tv_up = False          # whether the TV app says its screen is up
+        self.auto = None            # the style picked for the current cover, for settings' "auto"
+        self.history = []           # [(cover name, when it was shown)], newest first: what the wall shows
+        self.ended = None           # when the music stopped, after a cover
         self.extra = {}             # next, liked, source (from Spotify, when it is playing this song); station (on radio)
 
     def pick(self):
@@ -207,35 +258,57 @@ class Display:
         if (url, info) == (self.url, self.info):
             return
         if not url:
+            if self.url:
+                self.ended = time.time()
             self.state = {"art": None}
         else:
             if url != self.url:     # a new song on the same album keeps the cover: no transition
                 name = hashlib.sha1(url.encode()).hexdigest()[:10]
                 self.covers.pop(name, None)
                 self.covers[name] = self.fetch(url)
-                for old in list(self.covers)[:-3]:
+                try:
+                    self.auto = pick_style(self.covers[name])
+                except Exception:       # not an image we can read: the plain style
+                    self.auto = "print"
+                now = time.time()
+                self.history = [(n, t) for n, t in [(name, now)] + self.history if n != name or t == now]
+                self.history = [(n, t) for n, t in self.history if now - t < RECENT][:12]
+                keep = {n for n, _ in self.history} | set(list(self.covers)[-3:])
+                for old in [n for n in self.covers if n not in keep]:
                     del self.covers[old]
-                self.state = dict(self.pick(), art="cover/" + name)
+                self.ended = None
+                self.state = dict(self.pick(), art="cover/" + name, at=start_for(url))
             self.state = {**self.state, "title": "", "artist": "", "album": "", **(info or {})}
         self.url, self.info = url, info
+
+    def wall(self):
+        """Paths of the covers to show as a wall, newest first, while the wall is on; else None."""
+        minutes = room_settings(settings(self.settings), self.room)["wall"]
+        if self.url or self.ended is None or not minutes or time.time() - self.ended >= minutes * 60:
+            return None
+        names = [n for n, t in self.history if n in self.covers and time.time() - t < RECENT]
+        return ["cover/" + n for n in names[:12]] if len(names) >= 2 else None
 
     def page_state(self):
         names = list(self.covers)
         at = self.position and self.position[0] + time.time() - self.position[1]
-        return {**self.state, "play": self.plays, "demo": self.demo,
+        wall = self.wall()
+        return {"at": None, **self.state, "now": time.time(), "show": bool(self.state.get("art") or wall), "wall": wall, "play": self.plays, "demo": self.demo,
                 "from": "cover/" + names[-2] if len(names) > 1 else None,
                 "lyrics": self.lyrics if self.url else None, "position": at if self.url else None,
                 "bpm": self.tempo if self.url else None, "duration": self.duration if self.url else None,
                 **{k: self.extra.get(k) if self.url else None for k in ("next", "liked", "source", "station")}}
 
 
-def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=None, spotify=None, control4=None):
+def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=None, spotify=None, control4=None, remote=None):
     """displays: room name -> Display. With no ?room= the first room answers.
     speakers: names of the Sonos rooms found, offered on the settings page.
     status: () -> what each room is doing, for the settings page.
     weather: () -> the weather now, or None; see watch.find_weather.
     spotify: a spotify.Spotify, for signing in and the controls on the settings page.
-    control4: a control4.Control4, for signing in from the settings page."""
+    control4: a control4.Control4, for signing in from the settings page.
+    remote: (room, action) -> None, for the phone's buttons; action is "play", "pause", "next" or "previous".
+    It raises ValueError("...") when the room cannot be controlled."""
 
     def page(name):
         with open(os.path.join(HERE, "display", name), "rb") as f:
@@ -282,9 +355,15 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
             elif url.path == "/state":
                 room = room or next(iter(list(displays)), None)
                 d = displays.get(room)
-                if d and parse_qs(url.query).get("screen") == ["tv"]:
+                query = parse_qs(url.query)
+                if d and query.get("screen") == ["tv"]:
                     d.tv_seen = time.time()
-                body, kind = as_json({**(d.page_state() if d else {"art": None}), "look": look(room_settings(conf, room)),
+                    if "up" in query:
+                        d.tv_up = query["up"] == ["1"]
+                seen = look(room_settings(conf, room))
+                if seen["style"] == "auto":     # the page only ever gets a real style
+                    seen["style"] = d.auto if d and d.url and d.auto else "print"
+                body, kind = as_json({**(d.page_state() if d else {"art": None, "show": False, "wall": None}), "look": seen,
                                       "weather": weather() if weather else None})
             elif url.path == "/spotify/status":
                 body, kind = as_json(dict(spotify.status() if spotify else {"connected": False}, configured=bool(client), redirect=back))
@@ -306,7 +385,7 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
 
         def do_POST(self):
             # JSON only: a web page elsewhere cannot send that here without a preflight we never answer
-            if self.path not in ("/settings.json", "/play", "/spotify", "/control4") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/settings.json", "/play", "/spotify", "/control4", "/remote") or self.headers.get("Content-Type") != "application/json":
                 return self.send_error(404)
             pin = settings(path)["pin"]
             if pin and not hmac.compare_digest(pin.encode(), (self.headers.get("X-Pin") or "").encode()):
@@ -315,6 +394,10 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 if self.path == "/play":
                     displays[body["room"]].play(body.get("transition"))
+                elif self.path == "/remote":
+                    if not remote or body["action"] not in ("play", "pause", "next", "previous"):
+                        raise ValueError("not an action")
+                    remote(body["room"], body["action"])
                 elif self.path == "/control4":
                     if not control4:
                         raise ValueError("no Control4 link")

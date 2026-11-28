@@ -526,6 +526,7 @@ class Room:
         self.c4 = None           # or the Control4 room of this name, when there is no Sonos speaker called it
         self.homepod = False     # whether a HomePod of this name is being followed
         self.ahead = None        # the next song, when the room's source says
+        self.source = None       # where the music comes from now: "Sonos", "Control4", "record", "HomePod", or another room's name
         self.display = Display(fetch, room=name)
         self.watcher = (None if not tv_address
                         else FrameWatcher(tv_address[len("samsung:"):], fetch) if tv_address.startswith("samsung:")
@@ -545,10 +546,11 @@ class Room:
         names = [self.name] + [name for name in conf["hears"].get(self.name, []) if find]
         sources = [(self.speaker, self.c4)] + [find(name) for name in names[1:]]
         for (speaker, room_id), name in zip(sources, names):
-            self.ahead = None
+            self.ahead, kind = None, "Sonos"
             if speaker:
                 playing = now_playing(speaker, conf["ignore"])
             else:
+                kind = "Control4"
                 found = control4.now_playing(room_id) if control4 and room_id is not None else None
                 info = found and found["info"]
                 art = found and (found["art"] or find_cover(info["artist"], info["title"], info["album"]))
@@ -559,12 +561,16 @@ class Room:
                     spun = spinners.setdefault(room_id, Spinner()).tick(control4, room_id)
                     playing = spun and (spun["art"], spun["info"], spun["offset"] + time.time() - spun["heard"],
                                         spun["duration"], (named, ""))
+                    kind = "record"
                 elif room_id in spinners:
                     spinners.pop(room_id).stop()
             if not playing and homepods:
                 playing = from_homepod(homepods.now(name), homepods.cover)
+                kind = "HomePod"
             if playing:
+                self.source = kind if name == self.name else name
                 return playing
+        self.source = None
         return None
 
     def tick(self, conf, spot=None, control4=None, find=None, homepods=None):
@@ -576,7 +582,7 @@ class Room:
             self.clean = True
         playing = self.listen(conf, control4, find, homepods)
         if within(mine["quiet"]):
-            playing, self.heard = None, 0
+            playing, self.heard, self.source = None, 0, None
         if playing and playing[1] != self.began[0]:
             self.began = (playing[1], time.time())
         self.display.position = playing and ((playing[2], time.time()) if playing[2] is not None
@@ -608,18 +614,40 @@ class Room:
                     threading.Thread(target=look_up, daemon=True).start()
         self.display.update(*(self.held if time.time() - self.heard < mine["grace"] else (None, None)))
         if self.watcher:
-            self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], look(mine), mine["wake"]
+            seen = look(mine)
+            if seen["style"] == "auto":      # the still is made in the style picked for this cover
+                seen["style"] = self.display.auto or "print"
+            self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.step(playing and playing[0], info=playing and playing[1])
 
     def status(self):
         return {"speaker": bool(self.speaker) or self.c4 is not None or self.homepod, "playing": self.display.info if self.display.url else None,
-                "tv": self.tv, "error": self.error, "app": time.time() - self.display.tv_seen < 15}
+                "tv": self.tv, "error": self.error, "app": time.time() - self.display.tv_seen < 15,
+                "source": self.source, "seen": time.time() - self.display.tv_seen if self.display.tv_seen else None,
+                "up": self.display.tv_up, "remote": bool(self.speaker)}
+
+
+def control(rooms, name, action):
+    """The phone's buttons: play, pause, next or previous on a room's Sonos speaker (its group's coordinator)."""
+    room = rooms.get(name)
+    if not room or not room.speaker:
+        raise ValueError("Only Sonos rooms can be controlled from here.")
+    player = room.speaker.group.coordinator if room.speaker.group else room.speaker
+    try:
+        getattr(player, action)()
+    except (OSError, soco_errors()) as e:
+        raise ValueError(str(e))
+
+
+def soco_errors():
+    import soco
+    return soco.exceptions.SoCoException
 
 
 if __name__ == "__main__":
     import soco
 
-    from display import PORT, serve, settings
+    from display import PORT, advertise, serve, settings
 
     rooms, displays, speakers = {}, {}, {}   # by Sonos room name; speakers are the ones found so far
 
@@ -635,7 +663,8 @@ if __name__ == "__main__":
     c4_rooms = set()
     names = type("Names", (), {"__iter__": lambda self: iter(set(speakers) | c4_rooms | pods.rooms())})()     # offered on the settings page
     serve(displays, speakers=names, status=lambda: {name: r.status() for name, r in list(rooms.items())},
-          weather=lambda: weather.get("now"), spotify=spot, control4=c4)
+          weather=lambda: weather.get("now"), spotify=spot, control4=c4, remote=lambda name, action: control(rooms, name, action))
+    advertise(PORT)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # so `finally` runs under launchd too
     print("settings at http://localhost:%d/settings" % PORT, flush=True)
     looked = 0

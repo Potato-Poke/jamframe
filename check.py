@@ -108,7 +108,7 @@ seen = []
 for i in range(len(TRANSITIONS) + 1):
     d.update("http://a/%d" % i)
     seen.append(d.state["transition"])
-assert seen == TRANSITIONS + TRANSITIONS[:1] and d.state["seconds"] == 7 and len(d.covers) == 3, seen
+assert seen == TRANSITIONS + TRANSITIONS[:1] and d.state["seconds"] == 7 and len(d.covers) == len(seen), seen   # all kept: they are in the wall's history
 open(path, "w").write('{"transition": "ink", "seconds": 4}')
 d.update("http://a/x")
 assert (d.state["transition"], d.state["seconds"]) == ("ink", 4)
@@ -142,7 +142,7 @@ get = lambda p: urllib.request.urlopen("http://127.0.0.1:%d%s" % (srv.server_por
 a.update("http://a/1")
 sa, sb = json.loads(get("/state?room=Playroom")), json.loads(get("/state?room=Game%20Room"))
 assert sa["art"] and sb["art"] is None and get("/" + sa["art"]) == b"A"
-assert json.loads(get("/state?room=Nowhere"))["art"] is None and json.loads(get("/state")) == sa
+assert json.loads(get("/state?room=Nowhere"))["art"] is None and {**json.loads(get("/state")), "now": 0} == {**sa, "now": 0}     # "now" is the moment of asking
 print("rooms ok")
 
 # the settings page: valid changes are saved and reach the TV page, anything else is refused
@@ -641,3 +641,168 @@ watch.find_cover = lambda artist, title, album="", sure=False: wanted.append(sur
 assert watch.from_homepod(heard) is None and wanted == [True]          # never a song of the same name by someone else
 watch.find_cover = _cover
 print("homepod ok")
+
+# round 2: auto style, snow, night, the wall, rooms changing together, the TV's health, the phone's remote
+import random, time, urllib.error, urllib.request
+import display as dp
+from treat import pick_style, treat as make_still
+
+
+def jpeg(img):
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+rnd = random.Random(4)
+noisy = Image.new("RGB", (32, 32))      # a busy photo: random colour, nothing smooth about it
+noisy.putdata([tuple(rnd.randrange(256) for _ in range(3)) for _ in range(32 * 32)])
+dark = Image.new("RGB", (64, 64), (14, 12, 22))
+blocks = Image.new("RGB", (64, 64), (230, 40, 40))
+blocks.paste((40, 70, 230), (32, 0, 64, 64))
+plain = Image.new("RGB", (64, 64), (150, 140, 120))     # flat: a simple graphic
+soft = Image.new("RGB", (32, 32))       # a soft, muted picture: some texture, little colour
+soft.putdata([tuple(v + rnd.randrange(-30, 31) for v in (150, 140, 120)) for _ in range(32 * 32)])
+assert pick_style(jpeg(noisy)) in ("print", "pop") and pick_style(jpeg(dark)) == "blur"
+assert pick_style(jpeg(blocks)) in ("kaleido", "pop") and pick_style(jpeg(plain)) == "kaleido"
+assert pick_style(jpeg(soft)) == "aurora", pick_style(jpeg(soft))
+assert all(pick_style(jpeg(i)) != "snow" for i in (noisy, dark, blocks, plain))
+
+# the snow still: 4K, and the same cover always scatters the same flakes
+look_snow = {"style": "snow", "grain": False, "caption": False}
+one, two = make_still(blocks, look_snow), make_still(blocks, look_snow)
+assert one.size == (3840, 2160) and one.tobytes() == two.tobytes()
+assert one.tobytes() != make_still(blocks, {"style": "blur", "grain": False, "caption": False}).tobytes()
+assert "snow" in dp.STYLES and "auto" not in dp.STYLES
+
+# the wall: after the music, while the room's minutes last, with at least two covers
+wpath = os.path.join(tempfile.mkdtemp(), "settings.json")
+shade = lambda url: jpeg(Image.new("RGB", (8, 8), (int(url.rsplit("/", 1)[1]) * 9 % 256, 90, 40)))
+w1 = Display(shade, settings=wpath, room="Den")
+w1.update("http://a/1")
+assert w1.page_state()["show"] is True and w1.page_state()["wall"] is None
+w1.update(None)
+assert w1.page_state()["show"] is False and w1.page_state()["wall"] is None      # one cover is no wall
+w1.update("http://a/2"); w1.update("http://a/3"); w1.update(None)
+s1 = w1.page_state()
+assert s1["art"] is None and s1["show"] is True and len(s1["wall"]) == 3 and s1["wall"][0] == "cover/" + list(w1.covers)[-1], s1
+assert all(p[6:] in w1.covers for p in s1["wall"])
+w1.ended = time.time() - 121                                  # the room's 2 minutes are up
+assert w1.page_state()["wall"] is None and w1.page_state()["show"] is False
+save_path = os.path.join(tempfile.mkdtemp(), "s.json")
+open(save_path, "w").write('{"overrides": {"Den": {"wall": 0}}}')
+w1.settings, w1.ended = save_path, time.time()
+assert w1.page_state()["wall"] is None                        # this room has the wall off
+w1.settings = wpath
+assert len(w1.page_state()["wall"]) == 3
+w1.update("http://a/4")
+assert w1.ended is None and w1.page_state()["wall"] is None and w1.page_state()["show"] is True
+for i in range(5, 20):
+    w1.update("http://a/%d" % i)
+assert len(w1.history) == 12 and len(w1.covers) == 12 and [n for n, _ in w1.history][0] == list(w1.covers)[-1]
+w1.update("http://a/19"); w1.update("http://a/18")            # a cover seen again moves to the front, once
+assert len({n for n, _ in w1.history}) == len(w1.history)
+w1.history = [(n, t - 4 * 3600) for n, t in w1.history]       # all older than three hours
+w1.update("http://a/40")
+assert len(w1.history) == 1 and len(w1.covers) <= 4
+
+# rooms change together: the second room reuses the first's start, and a new play of it starts fresh
+dp._starts.clear()
+ra, rb = Display(shade, settings=wpath), Display(shade, settings=wpath)
+ra.update("http://a/7"); rb.update("http://a/7")
+assert ra.state["at"] == rb.state["at"] and ra.state["at"] > time.time() + 1.5
+assert rb.page_state()["at"] == ra.state["at"] and abs(rb.page_state()["now"] - time.time()) < 1
+dp._starts["http://a/7"] = time.time() - 9
+rc = Display(shade, settings=wpath); rc.update("http://a/7")
+assert rc.state["at"] > time.time() + 1.5
+dp._starts["http://a/old"] = time.time() - 120
+rc.update("http://a/8")
+assert "http://a/old" not in dp._starts
+
+# night: the page is told when the room's night window is on
+nconf = dict(dp.DEFAULTS, night={"on": True, "from": "21:00", "to": "07:00", "brightness": 0.3})
+clock_at = lambda h: time.mktime((2026, 1, 5, h, 0, 0, 0, 0, -1))
+assert dp.look(nconf, clock_at(23))["night"] is True and dp.look(nconf, clock_at(12))["night"] is False
+assert dp.look(nconf, clock_at(23))["wall"] == 2 and dp.look(dp.DEFAULTS, clock_at(23))["night"] is False
+
+# server: "auto" gets a real style, /remote, the TV app's health
+npath = os.path.join(tempfile.mkdtemp(), "settings.json")
+calls = []
+
+
+def fake_remote(room, action):
+    if room != "Den":
+        raise ValueError("Only Sonos rooms can be controlled from here.")
+    calls.append((room, action))
+
+
+gray = Display(lambda url: jpeg(dark), settings=npath, room="Den")
+srv2 = dp.serve({"Den": gray}, port=0, path=npath, remote=fake_remote)
+url2 = lambda p: "http://127.0.0.1:%d/%s" % (srv2.server_port, p)
+
+
+def post2(where, body, pin=None):
+    req = urllib.request.Request(url2(where), json.dumps(body).encode(),
+                                 dict({"Content-Type": "application/json"}, **({"X-Pin": pin} if pin else {})))
+    try:
+        return urllib.request.urlopen(req).status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+state2 = lambda q="": json.loads(urllib.request.urlopen(url2("state?room=Den" + q)).read())
+assert post2("settings.json", {"style": "auto"}) == 204 and post2("settings.json", {"style": "snow"}) == 204
+assert post2("settings.json", {"style": "auto"}) == 204 and post2("settings.json", {"wall": 31}) == 400 and post2("settings.json", {"wall": 5}) == 204
+assert state2()["look"]["style"] == "print" and state2()["show"] is False and state2()["wall"] is None      # no cover
+gray.update("http://a/1")
+assert state2()["look"]["style"] == "blur" and state2()["show"] is True and state2()["look"]["wall"] == 5
+assert state2()["now"] - time.time() < 2 and state2()["at"] > 0 and state2()["look"]["night"] is False
+assert post2("remote", {"room": "Den", "action": "next"}) == 204 and calls == [("Den", "next")]
+assert post2("remote", {"room": "Attic", "action": "play"}) == 400 and post2("remote", {"room": "Den", "action": "eject"}) == 400
+assert post2("remote", {"room": "Den"}) == 400 and len(calls) == 1
+assert post2("settings.json", {"pin": "1234"}) == 204
+assert post2("remote", {"room": "Den", "action": "play"}) == 403 and post2("remote", {"room": "Den", "action": "play"}, "1234") == 204
+assert gray.tv_up is False
+state2("&screen=tv&up=1")
+assert gray.tv_up is True and gray.tv_seen > 0
+state2("&screen=tv&up=0")
+assert gray.tv_up is False
+
+# Room.status: where the music comes from, when the TV app last asked, whether it has a screen up, and the remote
+room = watch.Room("Den", None, lambda url: jpeg(dark))
+st = room.status()
+assert (st["source"], st["seen"], st["up"], st["remote"]) == (None, None, False, False), st
+room.speaker, room.display.tv_seen, room.display.tv_up = object(), time.time() - 5, True
+st = room.status()
+assert st["remote"] is True and st["up"] is True and 4 < st["seen"] < 8
+playing = ("http://a/9", {"title": "T", "artist": "A", "album": "B"}, None, None, None)
+_now, watch.now_playing = watch.now_playing, lambda player, ignore=(): playing
+hearer = watch.Room("Hall", None, lambda url: jpeg(dark))
+hear_conf = dict(dp.DEFAULTS, hears={"Hall": ["Den"]})
+assert room.listen(hear_conf, None) == playing and room.source == "Sonos"
+assert hearer.listen(hear_conf, None, lambda name: (object(), None)) == playing and hearer.source == "Den"
+watch.now_playing = lambda player, ignore=(): None
+assert room.listen(hear_conf, None) is None and room.source is None
+watch.now_playing = _now
+# the remote controls the speaker's group coordinator, and only a Sonos room can be controlled
+class Player:
+    def __init__(self): self.done = []
+    def play(self): self.done.append("play")
+class Single(Player): group = None
+class Grouped(Player): group = type("G", (), {"coordinator": Single()})()
+one_room, grouped = watch.Room("One", None, None), watch.Room("Grp", None, None)
+one_room.speaker, grouped.speaker = Single(), Grouped()
+watch.control({"One": one_room, "Grp": grouped, "Bare": watch.Room("Bare", None, None)}, "One", "play")
+watch.control({"Grp": grouped}, "Grp", "play")
+assert one_room.speaker.done == ["play"] and grouped.speaker.group.coordinator.done == ["play"] and grouped.speaker.done == []
+for rooms_, name in (({"Bare": watch.Room("Bare", None, None)}, "Bare"), ({}, "Nowhere")):
+    try:
+        watch.control(rooms_, name, "play")
+        raise AssertionError("allowed")
+    except ValueError as e:
+        assert "Sonos" in str(e)
+# the watcher's still takes the style picked for the cover when the setting is "auto"
+auto_room = watch.Room("Den", None, lambda url: jpeg(dark))
+auto_room.display.auto = "blur"
+assert dp.look(dict(dp.DEFAULTS, style="auto"))["style"] == "auto"      # the wire keeps "auto" only until the handler resolves it
+print("round 2 ok")

@@ -41,6 +41,7 @@ public class Main extends Activity {
         if (intent.hasExtra("server") && intent.hasExtra("room")) {
             prefs.edit().putString("server", intent.getStringExtra("server"))
                     .putString("room", intent.getStringExtra("room")).apply();
+            Watch.installed = true;
         }
         Watch.start(this);
         String url = Watch.url(prefs, "/");

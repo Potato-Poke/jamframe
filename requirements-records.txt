@@ -1,0 +1,2 @@
+shazamio==0.6.0    # needs pydantic 1: kept apart from the watcher in .venv-records
+certifi

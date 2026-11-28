@@ -7,8 +7,10 @@ going to.
 Usage: python treat.py cover.jpg out.jpg
 """
 import colorsys
+import hashlib
 import io
 import math
+import random
 import sys
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageStat
@@ -124,7 +126,48 @@ def _kaleido(cover, avg, cols):
     return _mix(out, (0, 0, 0), 0.3).resize((W, H), Image.BICUBIC), tuple(round(v * 0.4) for v in avg)
 
 
-STYLES = {"blur": _blur, "aurora": _aurora, "pop": _pop, "kaleido": _kaleido}
+def _snow(cover, avg, cols):
+    """A darker blur, with a fixed scatter of soft flakes (the page's fall; the same cover always scatters the same)."""
+    small = ImageOps.fit(cover, (384, 216)).filter(ImageFilter.GaussianBlur(14))
+    back = _mix(ImageEnhance.Color(small).enhance(1.3), (0, 0, 0), 0.55).resize((W, H), Image.BICUBIC)
+    rnd = random.Random(hashlib.sha1(cover.convert("RGB").resize((8, 8)).tobytes()).digest())
+    flakes = Image.new("RGB", (W, H), (0, 0, 0))
+    draw = ImageDraw.Draw(flakes)
+    for _ in range(350):
+        x, y, r = rnd.uniform(0, W), rnd.uniform(0, H), H * rnd.uniform(0.0015, 0.005)
+        tint = cols[rnd.randrange(5)]
+        light = tuple(round(255 - (255 - v) * 0.15) for v in tint) if rnd.random() < 0.3 else (255, 255, 255)
+        level = rnd.uniform(0.35, 0.9)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=tuple(round(v * level) for v in light))
+    flakes = flakes.filter(ImageFilter.GaussianBlur(H * 0.0012))
+    return ImageChops.screen(back, flakes), tuple(round(v * 0.45) for v in avg)
+
+
+STYLES = {"blur": _blur, "aurora": _aurora, "pop": _pop, "kaleido": _kaleido, "snow": _snow}
+
+
+def pick_style(data):
+    """Which style suits a cover (file bytes): "print", "blur", "aurora", "pop" or "kaleido". Judged on a 32x32
+    copy: its brightness, its colour, and how much detail it has."""
+    img = Image.open(io.BytesIO(data)).convert("RGB").resize((32, 32), Image.BILINEAR)
+    px = list(img.getdata())
+    lum = [(0.299 * r + 0.587 * g + 0.114 * b) / 255 for r, g, b in px]
+    L = sum(lum) / len(lum)
+    S = sum(colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)[1] for r, g, b in px) / len(px)
+    pairs = [(lum[y * 32 + x], lum[y * 32 + x + 1]) for y in range(32) for x in range(31)]
+    pairs += [(lum[y * 32 + x], lum[(y + 1) * 32 + x]) for y in range(31) for x in range(32)]
+    D = sum(abs(a - b) for a, b in pairs) / len(pairs)
+    # Tuned on real covers: Dark Side of the Moon -> blur, Abbey Road -> print, Born in the U.S.A. -> pop,
+    # the Velvet Underground's banana -> pop, Currents -> kaleido, Midnights -> aurora.
+    if L < 0.22:
+        return "blur"                                   # dark and moody
+    if D > 0.068:
+        return "print" if S < 0.38 else "pop"           # a photo reads best plain; a loud one goes pop
+    if L > 0.8 and S < 0.25:
+        return "pop"                                    # mostly white: room for colour
+    if D < 0.035:
+        return "kaleido"                                # a bold, simple graphic
+    return "pop" if S > 0.45 else "aurora"
 
 
 def treat(cover, look=None, caption=None):
@@ -161,7 +204,7 @@ def treat(cover, look=None, caption=None):
     else:
         # Soft shadow so the cover sits in the mat instead of floating on it; on the moodier styles, a glow.
         ink, size, spread, strength = {"aurora": (cols[0], 50, 30, 200), "kaleido": (cols[0], 45, 26, 190),
-                                       "blur": ((0, 0, 0), 40, 24, 150)}.get(look["style"], ((40, 36, 30), 18, 10, 90))
+                                       "blur": ((0, 0, 0), 40, 24, 150), "snow": ((0, 0, 0), 40, 24, 150)}.get(look["style"], ((40, 36, 30), 18, 10, 90))
         shadow = Image.new("L", (W, H), 0)
         shadow.paste(strength, (x - spread, y - spread // 2, x + edge + spread, y + edge + spread * 2))
         shadow = shadow.filter(ImageFilter.GaussianBlur(size))
