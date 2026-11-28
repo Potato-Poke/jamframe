@@ -134,6 +134,12 @@ covers) the watcher tells the app, and the screen closes, however it was opened.
 The watcher announces itself on the home network, so if the computer's address changes the app finds it again
 by itself within half a minute.
 
+**Without a computer (Sonos only, new).** `scripts/install-tv.sh <TV address> "<Sonos room>" "" alone` sets the
+app to follow that room's Sonos speaker itself: it finds the speaker on the network, reads what it plays, and
+serves the page from inside the TV, taking the room's look from the watcher once at install. Covers, caption,
+waves and lyrics work; the wall, weather, Spotify's extras and other sources need the watcher. Tried on the
+Hisense: it opened for a song, closed after it, and woke the TV from sleep.
+
 ### A tablet (Fully Kiosk)
 
 A wall tablet can show a room's page as its screensaver: in [Fully Kiosk](https://www.fully-kiosk.com),

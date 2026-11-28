@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- standalone mode finds the room's Sonos speaker by multicast (SSDP) -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- both granted from the computer at install (scripts/install-tv.sh): open over the home screen,
          and see which app is in front so a film is never interrupted -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />

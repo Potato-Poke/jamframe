@@ -13,9 +13,10 @@ jar="$ANDROID_HOME/platforms/android-34/android.jar"
 export JAVA_HOME PATH="$JAVA_HOME/bin:$PATH"
 
 out="$here/tv/build"
-rm -rf "$out" && mkdir -p "$out/classes" "$out/dex"
+rm -rf "$out" && mkdir -p "$out/classes" "$out/dex" "$out/assets"
+cp "$here/display/index.html" "$out/assets/"   # the page, for standalone mode
 "$bt/aapt2" compile --dir "$here/tv/res" -o "$out/res.zip"
-"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$here/tv/AndroidManifest.xml" "$out/res.zip"
+"$bt/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest "$here/tv/AndroidManifest.xml" -A "$out/assets" "$out/res.zip"
 javac -Xlint:-options -source 8 -target 8 -classpath "$jar" -d "$out/classes" "$here"/tv/src/com/jamframe/tv/*.java
 "$bt/d8" --lib "$jar" --min-api 26 --output "$out/dex" $(find "$out/classes" -name '*.class')
 (cd "$out/dex" && zip -q -j ../unsigned.apk classes.dex)

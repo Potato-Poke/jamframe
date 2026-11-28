@@ -49,8 +49,14 @@ public class Watch extends Service implements Runnable {
     /** The watcher's address for this TV's room, e.g. url(prefs, "/state"); null until set up. */
     static String url(SharedPreferences prefs, String path) {
         String server = prefs.getString("server", null), room = prefs.getString("room", null);
+        if (alone(prefs) && room != null) return "http://127.0.0.1:8765" + path + "?room=" + Uri.encode(room);   // our own server
         if (server == null || room == null) return null;
         return server.replaceAll("/+$", "") + path + "?room=" + Uri.encode(room) + "&screen=tv";
+    }
+
+    /** Standalone: this TV asks its room's speaker itself, with no watcher on a computer. */
+    static boolean alone(SharedPreferences prefs) {
+        return "alone".equals(prefs.getString("mode", null));
     }
 
     final BroadcastReceiver dreams = new BroadcastReceiver() {
@@ -99,20 +105,24 @@ public class Watch extends Service implements Runnable {
     void step() throws Exception {
         SharedPreferences prefs = getSharedPreferences("jamframe", MODE_PRIVATE);
         Main screen = Main.showing;
-        String url = url(prefs, "/state");
-        if (url != null) url += "&up=" + (screen != null ? 1 : 0);
-        if (finder != null && System.currentTimeMillis() - findStart > 15000) stopFinding();
-        if (url == null) {
-            if (prefs.getString("room", null) != null) find();
-            return;
-        }
         JSONObject state;
-        try {
-            state = new JSONObject(get(url));
-            failed = 0;
-        } catch (Exception e) {
-            if (++failed >= 5) find();
-            throw e;
+        if (alone(prefs)) {
+            state = Alone.get(this).poll();
+        } else {
+            String url = url(prefs, "/state");
+            if (url != null) url += "&up=" + (screen != null ? 1 : 0);
+            if (finder != null && System.currentTimeMillis() - findStart > 15000) stopFinding();
+            if (url == null) {
+                if (prefs.getString("room", null) != null) find();
+                return;
+            }
+            try {
+                state = new JSONObject(get(url));
+                failed = 0;
+            } catch (Exception e) {
+                if (++failed >= 5) find();
+                throw e;
+            }
         }
         boolean show = state.has("show") ? state.optBoolean("show") : !state.isNull("art");
         if (!show) dismissed = false;

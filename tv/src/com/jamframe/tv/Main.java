@@ -6,11 +6,14 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import android.widget.TextView;
+
+import java.nio.charset.StandardCharsets;
 
 /** The screen: one room's JamFrame page, edge to edge. Opened by Watch when music starts, or by hand. */
 public class Main extends Activity {
@@ -38,11 +41,18 @@ public class Main extends Activity {
     /** Takes the watcher's address and the room when the installer passes them, then shows the page. */
     void configure(Intent intent) {
         SharedPreferences prefs = getSharedPreferences("jamframe", MODE_PRIVATE);
-        if (intent.hasExtra("server") && intent.hasExtra("room")) {
-            prefs.edit().putString("server", intent.getStringExtra("server"))
-                    .putString("room", intent.getStringExtra("room")).apply();
+        boolean alone = "alone".equals(intent.getStringExtra("mode"));   // anything else is normal
+        if (intent.hasExtra("room") && (alone || intent.hasExtra("server"))) {
+            SharedPreferences.Editor edit = prefs.edit().putString("room", intent.getStringExtra("room"))
+                    .putString("mode", alone ? "alone" : "normal").remove("speaker");
+            if (intent.hasExtra("server")) edit.putString("server", intent.getStringExtra("server"));
+            if (intent.hasExtra("look")) {
+                edit.putString("look", new String(Base64.decode(intent.getStringExtra("look"), Base64.DEFAULT), StandardCharsets.UTF_8));
+            }
+            edit.apply();
             Watch.installed = true;
         }
+        if (Watch.alone(prefs)) Alone.get(this);    // the page is served from here: be up before it loads
         Watch.start(this);
         String url = Watch.url(prefs, "/");
         if (url == null) {
