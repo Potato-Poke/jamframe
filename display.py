@@ -53,6 +53,7 @@ LOOK = {                    # every one of these can be overridden per room
     "cover": 0.62,          # cover edge as a share of screen height
     "inches": 75,           # the TV's size, corner to corner: set per room
     "same_size": False,     # True: everything is as big in real inches on this TV as on a 75-inch one
+    "take": False,          # True: music switches this room's Samsung Frame to its art even while it shows an input (once per run of music)
     "wake": False,          # True: music wakes this room's Samsung Frame when it is asleep (never when it is being watched)
     "grain": True,
     "brightness": 1,
@@ -105,6 +106,7 @@ VALID = {
     "inches": lambda v: number(v, 20, 150),
     "same_size": lambda v: isinstance(v, bool),
     "wake": lambda v: isinstance(v, bool),
+    "take": lambda v: isinstance(v, bool),
     "grain": lambda v: isinstance(v, bool),
     "brightness": lambda v: number(v, 0.05, 1),
     "night": lambda v: window(v, ("brightness",)) and number(v["brightness"], 0.05, 1),

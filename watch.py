@@ -151,6 +151,25 @@ def download(url):
 FRAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frame.json")
 
 
+def frame_art():
+    """samsungtvws's SamsungTVArt, opened the way a 2019 Frame needs: it may say "clientConnect" (another app on its
+    art channel) before "ready", which the library takes for a refusal."""
+    from samsungtvws.art import SamsungTVArt
+    from samsungtvws.connection import SamsungTVWSConnection
+    from samsungtvws.event import MS_CHANNEL_READY_EVENT
+
+    class Art(SamsungTVArt):
+        def open(self):
+            SamsungTVWSConnection.open(self)
+            for _ in range(5):
+                event, frame = self._recv_frame()
+                if event == MS_CHANNEL_READY_EVENT:
+                    return self.connection
+            self.close()
+            raise OSError("no ready from the TV: %s" % frame)
+    return Art
+
+
 class FrameWatcher(Watcher):
     """The same job on a Samsung Frame, through its own art mode: the cover is uploaded as one of "My Photos",
     shown, and afterwards the picture that was up is put back and ours deleted. Nothing is installed on the TV.
@@ -163,8 +182,21 @@ class FrameWatcher(Watcher):
         self.rest_until, self.why = 0, None
         self.wake = False           # may music wake this TV when it is asleep? (settings' "wake")
         self.woke = 0               # when we last sent it a wake-up
+        self.take = False           # may music switch this TV to its art while it is on something else? (settings' "take")
+        self.took = False           # we did so in this run of music: if someone switches away again, it is theirs
+        self.hush = None            # when the music stopped, for letting go of "took"
         self.power = power or self.ask_power
         self.knock = knock or self.wake_on_lan
+
+    def step(self, art, now=None, info=None):
+        now = time.time() if now is None else now
+        if art:
+            self.hush = None
+        else:                               # quiet for the whole grace: the next music may take the TV again
+            self.hush = self.hush or now
+            if now - self.hush >= self.grace:
+                self.took = False
+        super().step(art, now, info)
 
     def ask_power(self):
         """ "on", "standby", or None when the TV answers nothing (older Frames leave the network when off).
@@ -204,9 +236,8 @@ class FrameWatcher(Watcher):
             if self.connect:
                 return self.connect(self.address)
             import urllib3
-            from samsungtvws.art import SamsungTVArt
             urllib3.disable_warnings()      # the TV's own certificate is self-signed; there is nothing to check it against
-            tv = SamsungTVArt(self.address, port=8002, timeout=8, name="JamFrame",
+            tv = frame_art()(self.address, port=8002, timeout=8, name="JamFrame",
                               token_file=os.path.join(os.path.dirname(self.memory), "frame-token-" + self.address))
             tv.open()
             return tv
@@ -255,8 +286,9 @@ class FrameWatcher(Watcher):
             raise OSError(self.why)
         tv = self.frame()
         try:
-            if tv.get_artmode() != "on" and time.time() - self.woke < 120:
-                tv.set_artmode("on")            # we woke it a moment ago, so nobody is watching: on to its art
+            if tv.get_artmode() != "on" and (time.time() - self.woke < 120 or (self.take and not self.took)):
+                tv.set_artmode("on")            # we woke it a moment ago, or this room asks: on to its art
+                self.took = self.take
                 time.sleep(2)
             if tv.get_artmode() != "on":        # someone is watching TV (or just switched to it mid-album)
                 self.rest_until, self.why = time.time() + 15, None
@@ -619,6 +651,7 @@ class Room:
             if seen["style"] == "auto":      # the still is made in the style picked for this cover
                 seen["style"] = self.display.auto or "print"
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
+            self.watcher.take = mine["take"]
             self.watcher.step(playing and playing[0], info=playing and playing[1])
 
     def status(self):

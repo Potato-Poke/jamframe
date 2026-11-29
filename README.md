@@ -118,8 +118,12 @@ you to allow "JamFrame": accept with the remote.
   switches it to its art. JamFrame must have seen the TV awake once, to learn its hardware address, and the TV
   needs "Power On with Mobile" enabled. Older Frames leave the network when asleep. Afterwards the TV is left
   on its art; its own sensor and timer turn it off. Not yet confirmed on a real TV.
+- **Switch to art** (same place, per room): when music starts and the Frame is on an input (a Control4 or
+  cable box, say), switch it to its art. Once per run of music: switch back and it is yours until the music
+  stops. JamFrame cannot tell which input is showing, so turn this on only for a TV that mostly shows music.
 
-Samsung has changed this interface between model years. Confirmed on a 2020 Frame (QN75LS03T): the print fills
+Samsung has changed this interface between model years. A 2019 Frame (QN65LS03R) works too, including switching
+from an input to art. Confirmed on a 2020 Frame (QN75LS03T): the print fills
 the screen with no extra mat, the change does not flash, and brightness matches the TV's other art.
 
 ### Google TV
@@ -240,7 +244,7 @@ slower than the living room.
 | Motion & lyrics | Cover change | Style, length, and **Play it now** to try one |
 | | Lyrics | Off, Backdrop, Margin, Line, Typewriter |
 | | Sound waves | Off, Ripples, Grooves, Pressed, Rays, Strings; strength; colour from the cover's edges or one ink |
-| Screen & idle | TV size | The TV's size in inches; wake the TV; same real size on every TV |
+| Screen & idle | TV size | The TV's size in inches; wake the TV; switch to art; same real size on every TV |
 | | Screen | Brightness, night mode (dimmer, warmer, calmer, smaller words), burn-in shift |
 | | When the music stops | How long to wait; a wall of the covers played, for up to ten minutes; then black, the last cover with the time in a corner, or a clock in one of four faces |
 | | Quiet hours | Hours in which nothing is shown |

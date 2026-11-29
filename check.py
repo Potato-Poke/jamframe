@@ -474,6 +474,20 @@ fw6 = watch.FrameWatcher("10.0.0.5", fetch=lambda url: cover.getvalue(), connect
 fw6.wake = True
 fw6.step("http://a/1", now=0)
 assert fs["mode"] == "off" and len(knocks) == 1 and not fw6.before
+fw7 = watch.FrameWatcher("10.0.0.5", fetch=lambda url: cover.getvalue(), connect=FakeFrame, power=lambda: "on", knock=knock,
+                         memory=os.path.join(tempfile.mkdtemp(), "frame.json"))
+fw7.take, fw7.grace = True, 10                              # "take": music switches a TV that is on an input to its art
+real_sleep, time.sleep = time.sleep, lambda s: None
+fw7.step("http://a/1", now=0)
+assert fs["mode"] == "on" and fw7.before and fw7.took
+fs.update(mode="off"); fw7.rest_until = 0                   # someone switches back mid-album: theirs until the music stops
+fw7.step("http://a/2", now=20)
+assert fs["mode"] == "off" and not fw7.before
+fw7.step(None, now=30); fw7.step(None, now=45)              # quiet for the whole grace
+fw7.rest_until = 0
+fw7.step("http://a/3", now=50)
+time.sleep = real_sleep
+assert fs["mode"] == "on" and fw7.took and len(knocks) == 1  # taken again; never woken
 no_mac = watch.FrameWatcher("10.0.0.99", memory=os.path.join(tempfile.mkdtemp(), "frame.json"))
 assert no_mac.wake_on_lan() is False and no_mac.ours(key="mac ") is None    # never seen awake: nothing to wake it with
 no_mac.ours("aa:bb:cc:dd:ee:ff", key="mac ")
