@@ -64,6 +64,8 @@ public class Main extends Activity {
             setContentView(note);
             return;
         }
+        if (web != null) web.destroy();     // a second open (new room, or reopened) must not keep the old page running
+        WebView.setWebContentsDebuggingEnabled(true);   // adb only: lets the page be profiled on the TV itself
         web = new WebView(this);
         web.setBackgroundColor(Color.BLACK);
         web.getSettings().setJavaScriptEnabled(true);   // our own page, from the watcher on the home network

@@ -9,7 +9,6 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   canvas { width: 100vw; height: 100vh; display: block; }
   #w { position: fixed; top: 0; left: 0; pointer-events: none; }
-  #w.lit { filter: drop-shadow(0 0 calc(0.3 * var(--u)) rgba(0, 0, 0, 0.85)); }     /* bright waves, edged to stand off a busy backdrop */
   /* Caption under the cover, like the label of a print. --s is the cover's edge, --f the text scale. */
   #cap { position: fixed; left: calc(50vw - var(--s) / 2); width: var(--s); top: calc(50vh + var(--s) / 2 + calc(2.2 * var(--u)));
          opacity: 0; transition: opacity 0.9s, color 2s; font-family: "Iowan Old Style", Palatino, Georgia, serif;
@@ -154,7 +153,7 @@ async function load(url) {
   if (style) {                // the backdrop is made from the cover; text and waves then read against its mood
     style.prep(made, img);
     made.dark = lum(made.mat) < 110;
-    // waves as light in the cover's own colours, bright enough for a dark or busy backdrop (#w.lit edges them)
+    // waves as light in the cover's own colours, bright enough for a dark or busy backdrop (waves() edges them)
     const lit = col => { const [h, s, l] = hsl(col); return fromHsl(h, Math.min(s, 0.7), Math.max(l, 0.86)); };   // near white, tinted by the cover
     made.edge = sides.map(lit); made.wave = lit(made.cols[0]);
   }
@@ -460,7 +459,6 @@ function still() {
   const halo = rgb(shown ? shown.mat : idleColor());                 // keeps waves from running through the caption
   cap.style.textShadow = look.waves === 'off' && !STYLES[look.style] ? '' : `0 0 calc(0.6 * var(--u)) ${halo}, 0 0 calc(1.2 * var(--u)) ${halo}, 0 0 calc(2 * var(--u)) ${halo}`;
   cap.classList.toggle('plate', look.style === 'pop');
-  wv.classList.toggle('lit', !!STYLES[look.style]);
   if (look.style === 'pop') cap.style.textShadow = '';
   lyr.style.opacity = shown ? 1 : 0;
   tick();
@@ -634,12 +632,14 @@ function beats(pos, count) {
 }
 
 // The cover's outline grown outward by d: square at the cover, rounder the further it has travelled.
-function ring(d) {
-  const x = X - d, y = Y - d, s = S + 2 * d, r = Math.min(d * 0.9, s / 2);
-  wg.beginPath(); wg.moveTo(x + r, y);
-  wg.arcTo(x + s, y, x + s, y + s, r); wg.arcTo(x + s, y + s, x, y + s, r);
-  wg.arcTo(x, y + s, x, y, r); wg.arcTo(x, y, x + s, y, r);
-  wg.closePath();
+// Drawn as wg's path, or added to path p.
+function ring(d, p) {
+  const x = X - d, y = Y - d, s = S + 2 * d, r = Math.min(d * 0.9, s / 2), c = p || wg;
+  if (!p) wg.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + s, y, x + s, y + s, r); c.arcTo(x + s, y + s, x, y + s, r);
+  c.arcTo(x, y + s, x, y, r); c.arcTo(x, y, x + s, y, r);
+  c.closePath();
 }
 
 // What waves are drawn with: one ink, or the colours along the cover's sides swept round it, so that every
@@ -664,24 +664,27 @@ const WAVES = {
     }
   },
   grooves(pos, reach, speed, k) {            // a record's grooves around the cover; each beat squeezes through them
-    const gap = U * 0.015, hits = beats(pos, 16);
-    wg.lineWidth = U * 0.0011;
+    // Rings are sorted by brightness into a few paths, one stroke each: a TV's chip is slow at many strokes.
+    const gap = U * 0.015, hits = beats(pos, 16), N = 12, by = Array.from({ length: N }, () => new Path2D()), plain = new Path2D();
+    wg.lineWidth = Math.min(1, U * 0.0011);        // at most a pixel: a "hairline", which a TV draws many times faster
     for (let d = gap; d < reach; d += gap) {
       let shift = 0, glow = 0;
       for (const b of hits) {
         const x = (d - b.age * speed) / (U * 0.045), g = Math.exp(-x * x) * b.power;
         shift -= x * g * U * 0.016; glow += g;
       }
-      wg.globalAlpha = Math.min(1, (0.1 + 0.55 * glow * spin) * Math.pow(1 - d / reach, 1.1) * k * 1.4);
-      ring(Math.max(0.5, d + shift * k * 1.4 * spin)); wg.stroke();
+      const a = Math.min(1, (0.1 + 0.55 * glow * spin) * Math.pow(1 - d / reach, 1.1) * k * 1.4);
+      ring(Math.max(0.5, d + shift * k * 1.4 * spin), by[Math.round(a * (N - 1))]);
+      ring(d, plain);
     }
+    by.forEach((p, i) => { if (i) { wg.globalAlpha = i / (N - 1); wg.stroke(p); } });
     if (!wg.createConicGradient) return;
     // light catching the record as it turns: two glints opposite each other, at 33 1/3 turns a minute
     const glint = shown.dark ? '255,255,255' : shown.wave.join(','), sheen = wg.createConicGradient(turned, X + S / 2, Y + S / 2);
     for (const at of [0, 0.5]) [[0, 0], [0.05, 0.5], [0.1, 0]].forEach(([o, a]) => sheen.addColorStop(at + o, `rgba(${glint},${a})`));
     sheen.addColorStop(0.49, `rgba(${glint},0)`); sheen.addColorStop(1, `rgba(${glint},0)`);
-    wg.strokeStyle = sheen; wg.lineWidth = U * 0.0016; wg.globalAlpha = Math.min(1, k * 1.2);
-    for (let d = gap; d < reach; d += gap) { ring(d); wg.stroke(); }
+    wg.strokeStyle = sheen; wg.lineWidth = Math.min(1, U * 0.0016); wg.globalAlpha = Math.min(1, k * 1.2);
+    const e = edged; edged = false; wg.stroke(plain); edged = e;      // light on the grooves: no dark edge
   },
   emboss(pos, reach, speed, k) {             // ridges pressed into the paper: a shadow line under a lit one
     const lift = U * 0.0016;
@@ -712,7 +715,7 @@ const WAVES = {
   },
   strings(pos, reach, speed, k) {            // lines running out from both sides; beats travel along them as waves
     const n = 11, step = U * 0.011, hits = beats(pos, 16), edges = look.wave_color === 'edges';
-    wg.lineWidth = U * 0.0015;
+    wg.lineWidth = Math.min(1, U * 0.0015);          // a hairline, like the grooves: far faster on a TV
     for (const dir of [-1, 1]) {
       const from = dir < 0 ? X - U * 0.012 : X + S + U * 0.012, far = dir < 0 ? 0 : W;
       wg.globalAlpha = Math.min(1, 0.7 * k + 0.1);
@@ -735,6 +738,22 @@ const WAVES = {
   },
 };
 
+// Bright waves on a busy backdrop get a dark edge, drawn under each line. (A CSS blur over the whole layer
+// did this before, but it cost a TV's chip most of each frame.)
+let edged = false, drawn = false;
+const strokeOnly = wg.stroke.bind(wg);
+wg.stroke = p => {
+  const draw = () => p ? strokeOnly(p) : strokeOnly();
+  if (edged) {
+    const s = wg.strokeStyle, w = wg.lineWidth, e = U * 0.001;
+    wg.strokeStyle = 'rgba(0,0,0,0.45)';
+    if (w <= 1) for (const [dx, dy] of [[-e, 0], [e, 0], [0, -e], [0, e]]) { wg.translate(dx, dy); draw(); wg.translate(-dx, -dy); }   // stays a hairline
+    else { wg.lineWidth = w + U * 0.0045; draw(); }
+    wg.strokeStyle = s; wg.lineWidth = w;
+  }
+  draw();
+};
+
 function waves(now) {
   requestAnimationFrame(waves);
   if (now - lastWave < 30) return;           // about 30 a second is plenty, and kind to a TV
@@ -748,8 +767,10 @@ function waves(now) {
   spin = Math.max(0, Math.min(1, spin + (on ? 0.03 / 2.5 : -0.03 / 4)));           // up to speed in 2.5 s, down in 4
   turned += spin * 0.03 * Math.PI * 2 * 33.33 / 60;
   if (wv.width !== W || wv.height !== H) { wv.width = W; wv.height = H; }
-  wg.clearRect(0, 0, W, H);
+  if (drawn) wg.clearRect(0, 0, W, H);       // an untouched layer is left alone: redrawing it costs a TV too
+  drawn = false;
   if (level < 0.01 || !shown || !WAVES[look.waves]) return;
+  drawn = true; edged = !!STYLES[look.style];
   wg.globalAlpha = 1; wg.lineCap = 'round'; wg.strokeStyle = paint();
   WAVES[look.waves](basePos === null ? performance.now() / 1000 : at(), Math.hypot(W, H) / 2 - S / 2, U * 0.12 * (1 - 0.5 * calm), level * look.wave_level * 1.5 * (1 - 0.5 * calm));
   wg.globalAlpha = 1; wg.clearRect(X, Y, S, S);
