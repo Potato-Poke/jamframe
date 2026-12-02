@@ -10,7 +10,7 @@ with a browser, and runs on any always-on computer in the house.
 
 ![A cover as JamFrame shows it: faded, on a paper mat](docs/example.jpg)
 
-![JamFrame changing covers and styles: Print, Blur, Aurora, Pop art, Kaleidoscope, Snow, then the wall of covers played (made-up covers)](docs/demo.gif)
+![JamFrame on a TV: a cover goes up when music starts, waves move with the song, covers change with each song across the Aurora, Pop art, Kaleidoscope, Snow and Print styles, the screen dims at night, and a wall of what played shows when the music stops (made-up covers)](docs/demo.webp)
 
 ## What it does
 
