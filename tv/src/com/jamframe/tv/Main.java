@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 public class Main extends Activity {
     static volatile Main showing;   // the open screen, if any
     boolean closing;                // Watch is closing it, as opposed to someone pressing Home or Back
+    long opened;                    // when this screen went up (uptime ms)
     WebView web;
 
     @Override
@@ -73,6 +75,7 @@ public class Main extends Activity {
         setContentView(web);
         web.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        opened = SystemClock.uptimeMillis();
         showing = this;
     }
 
@@ -85,7 +88,10 @@ public class Main extends Activity {
     protected void onStop() {
         super.onStop();
         if (!closing && showing == this) {
-            Watch.dismissed = true;     // someone left it: stay away until the music stops and starts again
+            // Covered within seconds of opening is the TV itself (waking from standby opens its home screen), not
+            // someone leaving: Watch opens it again. A few times at most, in case it keeps being covered.
+            boolean bounced = SystemClock.uptimeMillis() - opened < 6000 && Watch.bounces++ < 3;
+            if (!bounced) Watch.dismissed = true;     // someone left it: stay away until the music stops and starts again
             finishAndRemoveTask();
         }
     }

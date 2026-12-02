@@ -32,6 +32,7 @@ import java.net.URL;
  */
 public class Watch extends Service implements Runnable {
     static volatile boolean dismissed;   // someone closed the screen during this run of music
+    static volatile int bounces;         // times this run of music the TV covered the screen as it opened
     static volatile boolean installed;   // the installer opened the screen: it closes when the room is quiet, like ours
     volatile boolean running, dreaming;
     boolean heard;                       // the watcher has said "show" while the screen is up: it may close the screen
@@ -40,6 +41,7 @@ public class Watch extends Service implements Runnable {
     long findStart;
     boolean resolving;
     String front;                        // package of the app in front, as far as usage events have told us
+    boolean frontDream;                  // the last app to come up was the screensaver
     long checked;                        // usage events are read from here on
 
     static void start(Context context) {
@@ -125,7 +127,7 @@ public class Watch extends Service implements Runnable {
             }
         }
         boolean show = state.has("show") ? state.optBoolean("show") : !state.isNull("art");
-        if (!show) dismissed = false;
+        if (!show) { dismissed = false; bounces = 0; }
         if (screen == null) heard = false;
         else if (show || installed) { heard = true; installed = false; }
         if (show && screen == null && !dismissed && free()) {
@@ -198,9 +200,13 @@ public class Watch extends Service implements Runnable {
         UsageEvents.Event event = new UsageEvents.Event();
         while (events.hasNextEvent()) {
             events.getNextEvent(event);
-            if (event.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) front = event.getPackageName();
+            if (event.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) {
+                front = event.getPackageName();
+                frontDream = "android.service.dreams.DreamActivity".equals(event.getClassName());
+            }
         }
         checked = now;
+        if (frontDream) return true;     // the screensaver, even one that started before this service did
         ResolveInfo home = getPackageManager().resolveActivity(
                 new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0);
         return front != null && home != null && front.equals(home.activityInfo.packageName);
