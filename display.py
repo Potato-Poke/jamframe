@@ -349,6 +349,9 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 body, kind = page("index.html")
             elif url.path == "/settings":
                 body, kind = page("settings.html")
+            elif url.path == "/apple-touch-icon.png":     # the icon iOS puts on the home screen
+                with open(os.path.join(HERE, "display", "apple-touch-icon.png"), "rb") as f:
+                    body, kind = f.read(), "image/png"
             elif url.path == "/settings.json":      # never hands out the PIN itself
                 body, kind = as_json({**{k: v for k, v in conf.items() if k != "pin"}, "pin_set": bool(conf["pin"]),
                                       "transitions": TRANSITIONS, "speakers": sorted(speakers)})
