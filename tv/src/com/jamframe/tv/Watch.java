@@ -43,6 +43,7 @@ public class Watch extends Service implements Runnable {
     String front;                        // package of the app in front, as far as usage events have told us
     boolean frontDream;                  // the last app to come up was the screensaver
     long checked;                        // usage events are read from here on
+    Door door;                           // the doorbell camera; not in standalone mode
 
     static void start(Context context) {
         context.startForegroundService(new Intent(context, Watch.class));
@@ -81,6 +82,10 @@ public class Watch extends Service implements Runnable {
         checked = System.currentTimeMillis() - 12 * 3600 * 1000L;
         running = true;
         new Thread(this, "jamframe").start();
+        if (!alone(getSharedPreferences("jamframe", MODE_PRIVATE))) {
+            door = new Door(this);
+            door.start();
+        }
     }
 
     @Override
@@ -193,7 +198,7 @@ public class Watch extends Service implements Runnable {
     }
 
     /** Is nobody using the TV? Asleep, on the screensaver, or on the home screen. Not knowing counts as in use. */
-    boolean free() {
+    synchronized boolean free() {
         if (!getSystemService(PowerManager.class).isInteractive() || dreaming) return true;
         long now = System.currentTimeMillis();
         UsageEvents events = getSystemService(UsageStatsManager.class).queryEvents(checked, now);
@@ -229,6 +234,7 @@ public class Watch extends Service implements Runnable {
     @Override
     public void onDestroy() {
         running = false;
+        if (door != null) door.stop();
         stopFinding();
         unregisterReceiver(dreams);
         super.onDestroy();
