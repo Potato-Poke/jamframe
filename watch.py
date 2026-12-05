@@ -165,6 +165,10 @@ def download(url):
 FRAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frame.json")
 
 
+class NotReady(OSError):
+    """The Frame took the connection but its art app never answered: it is showing an input (an Apple TV), not its art."""
+
+
 def frame_art():
     """samsungtvws's SamsungTVArt, opened the way a 2019 Frame needs: it may say "clientConnect" (another app on its
     art channel) before "ready", or pass on an art-mode event before the connect answer; the library takes either
@@ -179,15 +183,65 @@ def frame_art():
         connection.IGNORE_EVENTS_AT_STARTUP = tuple(connection.IGNORE_EVENTS_AT_STARTUP) + ("d2d_service_message",)
 
     class Art(SamsungTVArt):
+        deadline = None
+
+        def _websocket_event(self, event, response):
+            # A TV that keeps sending events (one just woken does) would keep both reading loops in open()
+            # going for ever, each read inside its own timeout: this ends them. Every message passes here.
+            if self.deadline and time.time() > self.deadline:
+                raise NotReady("the TV did not get ready within 20 s")
+            return super()._websocket_event(event, response)
+
         def open(self):
-            SamsungTVWSConnection.open(self)
-            for _ in range(5):
-                event, frame = self._recv_frame()
-                if event == MS_CHANNEL_READY_EVENT:
-                    return self.connection
+            self.deadline = time.time() + 20
+            # the TV's pings reset each read's timeout, so a TV that never says "ready" would be waited on for ever:
+            # past the deadline the connection is closed under the read
+            late = threading.Timer(20, lambda: self.connection and self.connection.close())
+            late.start()
+            try:
+                SamsungTVWSConnection.open(self)
+                for _ in range(5):
+                    event, frame = self._recv_frame()
+                    if event == MS_CHANNEL_READY_EVENT:
+                        return self.connection
+            except Exception as e:
+                if time.time() > self.deadline:
+                    raise NotReady("the TV did not get ready within 20 s") from e
+                raise
+            finally:
+                late.cancel()
+                self.deadline = None
             self.close()
             raise OSError("no ready from the TV: %s" % frame)
     return Art
+
+
+def apple_tv_busy(name):
+    """Is the Apple TV called this (as a room is) playing or paused? True, False (idle: home screen, screensaver),
+    or None when there is none of that name. No pairing: an Apple TV tells anyone on the home network.
+    Unsure (it did not answer) counts as busy: the TV is left alone."""
+    import asyncio
+    import pyatv
+    from pyatv.const import DeviceState
+
+    async def ask():
+        loop = asyncio.get_running_loop()
+        found = [c for c in await pyatv.scan(loop, timeout=3)
+                 if c.name == name and "Apple TV" in (c.device_info.model_str or "")]
+        if not found:
+            return None
+        atv = await pyatv.connect(found[0], loop)
+        try:
+            state = (await atv.metadata.playing()).device_state
+        finally:
+            atv.close()
+        print("%s: the Apple TV is %s" % (name, state.name.lower()), flush=True)
+        return state not in (DeviceState.Idle, DeviceState.Stopped)
+    try:
+        return asyncio.run(asyncio.wait_for(ask(), 15))
+    except Exception as e:
+        print("%s: could not ask the Apple TV (%s): leaving the TV alone" % (name, e or type(e).__name__), flush=True)
+        return True
 
 
 def locked(method):
@@ -215,6 +269,7 @@ class FrameWatcher(Watcher):
         self.woke = 0               # when we last sent it a wake-up
         self.take = False           # may music switch this TV to its art while it is on something else? (settings' "take")
         self.took = False           # we did so in this run of music: if someone switches away again, it is theirs
+        self.input_busy = None      # () -> True if the TV's Apple TV is playing or paused, False if idle, None if it has none
         self.hush = None            # when the music stopped, for letting go of "took"
         self.power = power or self.ask_power
         self.knock = knock or self.wake_on_lan
@@ -314,6 +369,14 @@ class FrameWatcher(Watcher):
                 print("could not prepare %s: %s" % (info["title"], e), flush=True)
         threading.Thread(target=ready, daemon=True).start()
 
+    def may_take(self):
+        """Switch this TV to its art? When we woke it a moment ago, or when the room asks ("take"), once per run of
+        music, and the room's Apple TV is idle (its home screen or screensaver). One playing or paused (sports on
+        it, music on the speakers) is someone's: left alone. A room with no Apple TV of its name: taken."""
+        if time.time() - self.woke < 120:
+            return True
+        return self.take and not self.took and not (self.input_busy and self.input_busy())
+
     def ask_power(self):
         """ "on", "standby", or None when the TV answers nothing (older Frames leave the network when off).
         While it is awake, its hardware address is noted: waking it later needs that, and a sleeping TV cannot say."""
@@ -334,14 +397,18 @@ class FrameWatcher(Watcher):
         packet = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "").replace("-", "")) * 16
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sent = False
         try:
+            # each on its own: macOS refuses 255.255.255.255, and a TV off the network refuses its own address
             for to in ("255.255.255.255", self.address.rsplit(".", 1)[0] + ".255", self.address):
-                s.sendto(packet, (to, 9))
-        except OSError:
-            return False
+                try:
+                    s.sendto(packet, (to, 9))
+                    sent = True
+                except OSError:
+                    pass
         finally:
             s.close()
-        return True
+        return sent
 
     def frame(self):
         """An open connection to the TV. After a failure, the next tries are refused for a while without
@@ -359,11 +426,38 @@ class FrameWatcher(Watcher):
                 tv.open()
                 return tv
             except Exception as e:              # the library raises its own errors, the socket's, and plain ones
-                if again and not isinstance(e, TimeoutError):
+                if again and not isinstance(e, (TimeoutError, NotReady)):
                     time.sleep(0.3)             # a 2019 Frame may send a leftover event (d2d "image_selected") before the connect: once more
                     continue
                 self.rest_until, self.why = time.time() + 30, "Samsung Frame at %s: %s" % (self.address, e or type(e).__name__)
-                raise OSError(self.why)
+                raise (NotReady if isinstance(e, NotReady) else OSError)(self.why)
+
+    def art_key(self):
+        """Press Power on the TV's remote channel: a Frame that is on but showing an input goes to its art.
+        Only with the pass the TV gave when it allowed JamFrame (frame-token-<address>), so it never asks again.
+        False if there is none or the TV refused."""
+        import base64
+        import ssl
+        import websocket
+        if self.connect:                    # under test: no TV
+            return False
+        try:
+            with open(os.path.join(os.path.dirname(self.memory), "frame-token-" + self.address)) as f:
+                token = f.read().strip()
+        except OSError:
+            return False
+        ws = websocket.create_connection("wss://%s:8002/api/v2/channels/samsung.remote.control?name=%s&token=%s" % (
+            self.address, base64.b64encode(b"JamFrame").decode(), token), timeout=8, sslopt={"cert_reqs": ssl.CERT_NONE})
+        try:
+            if json.loads(ws.recv()).get("event") != "ms.channel.connect":
+                return False
+            ws.send(json.dumps({"method": "ms.remote.control", "params": {
+                "Cmd": "Click", "DataOfCmd": "KEY_POWER", "Option": "false", "TypeOfRemote": "SendRemoteKey"}}))
+            time.sleep(1)
+        finally:
+            ws.close()
+        print("Samsung Frame at %s: on an input, pressed Power for its art" % self.address, flush=True)
+        return True
 
     def ours(self, keep=..., key=""):
         """The pictures we have uploaded to this TV and not yet deleted; with keep, set that list.
@@ -383,6 +477,8 @@ class FrameWatcher(Watcher):
     def cleanup(self, keep=None):
         """Delete covers we uploaded, including ones a crashed run left behind."""
         stale = [i for i in self.ours() if i != keep]
+        if stale and time.time() < self.rest_until:     # it just failed, or is being watched: later, not every round
+            raise OSError(self.why or "Samsung Frame at %s: busy, tidying up later" % self.address)
         if stale:
             tv = self.frame()
             try:
@@ -417,12 +513,20 @@ class FrameWatcher(Watcher):
             else:
                 self.rest_until, self.why = time.time() + 30, "Samsung Frame at %s: it is asleep" % self.address
             raise OSError(self.why)
-        tv = self.frame()
+        try:
+            tv = self.frame()
+        except NotReady:                        # on the Apple TV (or another input): its art app is not running
+            if not self.may_take() or not self.art_key():
+                raise
+            self.took = self.take
+            time.sleep(6)                       # the art app takes a few seconds to start
+            self.rest_until = 0
+            tv = self.frame()
         took.append(("connect", time.time() - began))
         try:
             at = time.time()
             mode = tv.get_artmode()             # asked once: each answer takes about a second on a 2019 Frame
-            if mode != "on" and (time.time() - self.woke < 120 or (self.take and not self.took)):
+            if mode != "on" and self.may_take():
                 tv.set_artmode("on")            # we woke it a moment ago, or this room asks: on to its art
                 self.took = self.take
                 time.sleep(2)
@@ -796,8 +900,11 @@ class Room:
         control4: the linked control4.Control4, if any. find, homepods: see listen()."""
         mine = room_settings(conf, self.name)
         if self.watcher and not self.clean:
-            self.watcher.cleanup()
-            self.clean = True
+            try:
+                self.watcher.cleanup()
+                self.clean = True
+            except Exception:           # TV off or busy: tidy up on a later round, but still hear the music now
+                pass
         playing = self.listen(conf, control4, find, homepods)
         if within(mine["quiet"]):
             playing, self.heard, self.source = None, 0, None
@@ -849,6 +956,7 @@ class Room:
                 seen["style"] = self.display.auto or "print"
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
+            self.watcher.input_busy = self.watcher.input_busy or (lambda name=self.name: apple_tv_busy(name))
             self.watcher.step(playing and playing[0], info=playing and playing[1])
             self.watcher.prepare(playing and self.display.extra.get("next"))
 
@@ -894,10 +1002,14 @@ if __name__ == "__main__":
     spot, c4, pods = Spotify(), Control4(), HomePods()
     c4_rooms = set()
     names = type("Names", (), {"__iter__": lambda self: iter(set(speakers) | c4_rooms | pods.rooms())})()     # offered on the settings page
-    serve(displays, speakers=names, status=lambda: {name: r.status() for name, r in list(rooms.items())},
+    server = serve(displays, speakers=names, status=lambda: {name: r.status() for name, r in list(rooms.items())},
           weather=lambda: weather.get("now"), spotify=spot, control4=c4, remote=lambda name, action: control(rooms, name, action))
+    import homekit
+    server.homekit = homekit.start(server.ring)     # "Doorbell ring" in Apple Home, for an Eve rule
     advertise(PORT)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # so `finally` runs under launchd too
+    import faulthandler
+    faulthandler.register(signal.SIGUSR1, all_threads=True)    # `kill -USR1 <pid>`: every thread's stack, into the log
     print("settings at http://localhost:%d/settings" % PORT, flush=True)
     looked = 0
     try:
@@ -930,7 +1042,10 @@ if __name__ == "__main__":
                 r.homepod = r.name in pods.rooms()
             if (not speakers or any(not r.speaker and r.c4 is None and not r.homepod for r in rooms.values())) and time.time() - looked > 60:
                 looked = time.time()
-                speakers.update({z.player_name: z for z in soco.discover(timeout=3) or []})
+                try:                         # one speaker that does not answer must not stop the rest
+                    speakers.update({z.player_name: z for z in soco.discover(timeout=3) or []})
+                except (OSError, soco.exceptions.SoCoException) as e:
+                    print("looking for Sonos speakers: %s" % e, flush=True)
             for r in rooms.values():
                 if not r.speaker and r.name in speakers:
                     r.speaker = speakers[r.name]

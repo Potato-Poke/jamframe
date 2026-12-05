@@ -4,3 +4,4 @@ samsungtvws
 segno
 pyatv               # HomePods; needs pydantic 2
 # shazamio (records) needs pydantic 1, so it has its own environment: see requirements-records.txt
+HAP-python          # the "Doorbell ring" switch in Apple Home (homekit.py)

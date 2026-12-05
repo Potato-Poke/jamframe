@@ -139,6 +139,12 @@
       <p class="note">Sources listed under “Name by ear” are recognised by listening: a few seconds of the room's sound, taken from the Control4 network, are fingerprinted here and the fingerprint is put to Shazam. A record is only on the network while a second room is playing it too.</p>
       <p class="note">For homes where Control4 plays the music. Control4 gives a pass that lasts a day and wants the password to renew it, so JamFrame keeps your email and password in a file on this computer that only you can read. Best entered on the computer JamFrame runs on.</p>
     </section>
+    <section id="hk" hidden>
+      <h2>Doorbell in Apple Home</h2>
+      <p class="note" id="hk-note"></p>
+      <img id="hk-qr" alt="Setup code as a QR code" width="150" height="150" hidden style="background: #fff; border-radius: 4px">
+      <p class="note">Apple's Home app cannot start an automation from a doorbell press, so JamFrame adds a switch, “JamFrame Doorbell”, to Apple Home. In the Eve app make a rule: when the doorbell is pressed, turn on JamFrame Doorbell. The TVs then show the camera, and the switch turns itself off again.</p>
+    </section>
     <section>
       <h2>Weather</h2>
       <div class="row"><span class="name">Weather</span><div class="chips" id="wx-on"></div></div>
@@ -213,7 +219,7 @@ const SPEC = () => [
     { k: 'wake', name: 'Wake the TV', chips: ONOFF,
       note: 'Samsung Frame only. When music starts and the TV is asleep, switch it on to its art. A TV that is on and showing something else is never touched. Afterwards it is left on its art; its own motion sensor and sleep timer turn it off again.' },
     { k: 'take', name: 'Switch to art', chips: ONOFF,
-      note: 'Samsung Frame only. When music starts and the TV is on something else, such as a Control4 input, switch it to its art. Once per run of music: if someone switches back, it is left alone until the music stops.' },
+      note: 'Samsung Frame only. When music starts and the TV is on something else, such as the Apple TV, switch it to its art. Only while the room's Apple TV is idle (its home screen or screensaver): one playing or paused, such as sports with music on the speakers, is left alone. Once per run of music: if someone switches back, it is left alone until the music stops.' },
     { k: 'same_size', name: 'Same real size', chips: ONOFF,
       note: 'Off: the cover takes the same share of every screen, so it is bigger on a bigger TV. On: the cover, caption, clock and lyrics are the same size in inches on every TV, as they would be on a 75-inch one. A smaller share of an 85-inch, a larger share of a 65-inch.' },
   ]],
@@ -465,6 +471,14 @@ async function watch() {
       $('spot-play').textContent = sp.now.playing ? 'Pause' : 'Play'; $('spot-play').dataset.do = sp.now.playing ? 'pause' : 'play';
       $('spot-like').textContent = sp.now.liked ? 'Liked ♥' : 'Like'; $('spot-like').dataset.do = sp.now.liked ? 'unlike' : 'like';
     }
+  } catch (e) {}
+  try {
+    const hk = await (await fetch('homekit', { cache: 'no-store' })).json();
+    $('hk').hidden = !hk.available;
+    $('hk-note').textContent = hk.paired ? 'Added to Apple Home.'
+      : `Not added yet. In the Home app: + then Add Accessory, and scan this code or type ${hk.code}.`;
+    $('hk-qr').hidden = hk.paired !== false;
+    if (hk.paired === false && !$('hk-qr').src) $('hk-qr').src = 'homekit.svg';
   } catch (e) {}
   try {      // the page takes its colour from the cover on the previewed screen
     const st = room ? await (await fetch('state?room=' + encodeURIComponent(room), { cache: 'no-store' })).json() : {};

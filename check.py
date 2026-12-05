@@ -488,6 +488,10 @@ fw7 = watch.FrameWatcher("10.0.0.5", fetch=lambda url: cover.getvalue(), connect
                          memory=os.path.join(tempfile.mkdtemp(), "frame.json"))
 fw7.take, fw7.grace = True, 10                              # "take": music switches a TV that is on an input to its art
 real_sleep, time.sleep = time.sleep, lambda s: None
+fw7.input_busy = lambda: True                               # its Apple TV is playing (sports): left alone
+fw7.step("http://a/1", now=0)
+assert fs["mode"] == "off" and not fw7.before and not fw7.took
+fw7.input_busy, fw7.rest_until = (lambda: False), 0         # idle (screensaver): taken
 fw7.step("http://a/1", now=0)
 assert fs["mode"] == "on" and fw7.before and fw7.took
 fs.update(mode="off"); fw7.rest_until = 0                   # someone switches back mid-album: theirs until the music stops
@@ -895,3 +899,38 @@ for bad in ("https://evil.example/s/x", "https://song.link/" + "a" * 200, ""):
         assert e.code == 400, bad
 assert a.page_state()["link"] is None and dp.look(dp.DEFAULTS)["qr"] is True
 print("round 2 ok")
+
+# the Apple Home switch: turning it on rings the doorbell once, then it turns itself off
+import homekit, re
+rung = threading.Event()
+hk = homekit.start(rung.set, state=os.path.join(tempfile.mkdtemp(), "hk.state"), port=0)
+assert hk is not None
+time.sleep(0.5)
+info = homekit.pairing(hk)
+assert info["paired"] is False and re.fullmatch(r"\d{3}-\d{2}-\d{3}", info["code"]) and re.fullmatch(r"X-HM://[0-9A-Z]{9}[0-9A-Z]{4}", info["uri"]), info
+switch = hk.accessory.get_service("Switch").get_characteristic("On")
+hk.loop.call_soon_threadsafe(switch.client_update_value, True)
+assert rung.wait(2), "switch did not ring"
+time.sleep(1.5)
+assert switch.value is False, "switch stayed on"
+print("homekit ok")
+
+# wake-on-LAN: one refused address (macOS refuses 255.255.255.255) must not stop the others
+import socket as _socket
+class _Sock:
+    sent = []
+    def __init__(self, *a): pass
+    def setsockopt(self, *a): pass
+    def sendto(self, packet, to):
+        if to[0] == "255.255.255.255":
+            raise OSError(49, "Can't assign requested address")
+        _Sock.sent.append(to[0])
+    def close(self): pass
+_real, _socket.socket = _socket.socket, _Sock
+try:
+    fw8 = watch.FrameWatcher("10.0.0.5", fetch=lambda url: b"", connect=FakeFrame)
+    fw8.ours = lambda key="": "aa:bb:cc:dd:ee:ff"
+    assert fw8.wake_on_lan() and _Sock.sent == ["10.0.0.255", "10.0.0.5"], _Sock.sent
+finally:
+    _socket.socket = _real
+print("wake ok")

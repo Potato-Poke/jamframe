@@ -23,6 +23,8 @@ from urllib.parse import parse_qs, urlparse
 
 import segno
 
+import homekit
+
 from treat import pick_style
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -333,6 +335,12 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
     bell = threading.Condition()
     ring = {"n": 0, "at": 0.0}      # how many times the doorbell has rung, and when last; guarded by bell
 
+    def doorbell():
+        with bell:
+            ring["n"] += 1
+            ring["at"] = time.time()
+            bell.notify_all()
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -375,6 +383,15 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 out = io.BytesIO()
                 segno.make(target, error="m").save(out, kind="svg", border=2, scale=4, dark=colour("d", "111111"),
                                                    light=colour("l", "ffffff"), xmldecl=False)
+                body, kind = out.getvalue(), "image/svg+xml"
+            elif url.path == "/homekit":      # the Apple Home switch (homekit.py): paired, or the code to pair with
+                body, kind = as_json(homekit.pairing(getattr(self.server, "homekit", None)))
+            elif url.path == "/homekit.svg":  # that code as a QR code, for the Home app's camera
+                info = homekit.pairing(getattr(self.server, "homekit", None))
+                if not info.get("uri"):
+                    return self.send_error(404)
+                out = io.BytesIO()
+                segno.make(info["uri"], error="m").save(out, kind="svg", border=2, scale=5, xmldecl=False)
                 body, kind = out.getvalue(), "image/svg+xml"
             elif url.path == "/apple-touch-icon.png":     # the icon iOS puts on the home screen
                 with open(os.path.join(HERE, "display", "apple-touch-icon.png"), "rb") as f:
@@ -439,10 +456,7 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 elif self.path == "/door":
                     if body["action"] != "ring":
                         raise ValueError("not an action")
-                    with bell:
-                        ring["n"] += 1
-                        ring["at"] = time.time()
-                        bell.notify_all()
+                    doorbell()
                 elif self.path == "/remote":
                     if not remote or body["action"] not in ("play", "pause", "next", "previous"):
                         raise ValueError("not an action")
@@ -472,6 +486,7 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
             self.end_headers()
 
     server = ThreadingHTTPServer(("", port), Handler)
+    server.ring = doorbell      # for the Apple Home switch: watch.py starts it and sets server.homekit
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
