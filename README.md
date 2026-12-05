@@ -88,8 +88,9 @@ Open `http://localhost:8765/settings`, go to **Home & accounts → Rooms**, add 
 Sonos (or Control4) has it, and play something. The preview at the top is that room's screen.
 
 On a Mac, `scripts/install-mac.sh` makes it permanent: a login service keeps the watcher running, and
-`~/Applications/JamFrame.app` starts it if needed and opens the settings page. `scripts/install-mac.sh remove`
-undoes both.
+`~/Applications/JamFrame.app` starts it if needed and opens the settings page. If go2rtc (the doorbell camera's
+relay) is in `~/jamframe-tools/go2rtc` (`bin/go2rtc` and `go2rtc.yaml`; set `GO2RTC_DIR` for elsewhere), it gets
+the same login service, restarted if it stops, and the app starts it too. `scripts/install-mac.sh remove` undoes all of it.
 
 ## Screens
 
