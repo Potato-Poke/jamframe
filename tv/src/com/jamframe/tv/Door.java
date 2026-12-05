@@ -17,6 +17,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -30,7 +31,7 @@ import java.net.URL;
 
 /**
  * Waits on the watcher for the doorbell and shows the camera in a window over whatever is playing, waking the TV.
- * A small window in the top-right corner, or the whole screen when nobody is watching; OK switches, BACK closes.
+ * A small window in the top-right corner; OK switches to the whole screen and back, BACK closes.
  */
 class Door implements Runnable {
     final Watch watch;
@@ -42,6 +43,7 @@ class Door implements Runnable {
     FrameLayout root;
     WebView web;
     boolean full;
+    float ratio = 16f / 9;      // the camera picture's width over height, from the page once it plays
     final Runnable timeout = () -> close("time is up");
 
     Door(Watch watch) {
@@ -113,8 +115,6 @@ class Door implements Runnable {
         main.removeCallbacks(timeout);
         main.postDelayed(timeout, seconds * 1000L);
         if (root != null) return;      // already up: only the timer restarts
-        // decided before waking, or the wake itself would make the TV look busy
-        boolean free = watch.free() || Main.showing != null;
         if (!Settings.canDrawOverlays(context)) {
             main.removeCallbacks(timeout);
             Log.w("JamFrame", "doorbell: no permission to draw over other apps");
@@ -125,7 +125,7 @@ class Door implements Runnable {
                 .acquire(10000);
         if (!context.getSystemService(PowerManager.class).isInteractive())     // asleep: the lock alone does not wake it
             context.startActivity(new Intent(context, Wake.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        full = free;
+        full = false;      // always the corner first, like an Apple TV
         root = new FrameLayout(context) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent event) {
@@ -154,6 +154,18 @@ class Door implements Runnable {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(new Object() {
+            /** Called by door.html when the video's size is known: shape the corner window to the picture. */
+            @JavascriptInterface
+            public void size(int w, int h) {
+                if (w <= 0 || h <= 0) return;
+                main.post(() -> {
+                    if (root == null || Math.abs(ratio - (float) w / h) < 0.01f) return;
+                    ratio = (float) w / h;
+                    context.getSystemService(WindowManager.class).updateViewLayout(root, params());
+                });
+            }
+        }, "JamFrame");
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         style();
         try {
@@ -175,8 +187,10 @@ class Door implements Runnable {
 
     WindowManager.LayoutParams params() {
         int w = width();
+        // the corner window covers as much screen as a 16:9 one 32% wide, in the picture's own shape
+        double area = (w * 0.32) * (w * 0.32 * 9 / 16);
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
-                full ? -1 : w * 32 / 100, full ? -1 : w * 32 / 100 * 9 / 16,
+                full ? -1 : (int) Math.sqrt(area * ratio), full ? -1 : (int) Math.sqrt(area / ratio),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,

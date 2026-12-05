@@ -7,11 +7,17 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   video { width: 100%; height: 100%; object-fit: contain; }
 </style>
-<video autoplay muted playsinline></video>
+<!-- a see-through poster: without one, Android shows a grey box with a play button until the first frame -->
+<video autoplay muted playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="></video>
 <script>
   const v = document.querySelector('video'), src = new URLSearchParams(location.search).get('src');
   // a camera stream can stall or drop: start it again rather than leave a frozen picture
   const play = () => { v.src = src + (src.includes('?') ? '&' : '?') + 't=' + Date.now(); v.play().catch(() => {}); };
+  // the TV app shapes its corner window to the picture (doorbells are often portrait)
+  // 'resize' too: some cameras' streams start with a placeholder size and the real one arrives with the first frame
+  const shape = () => { console.log('door size ' + v.videoWidth + 'x' + v.videoHeight); window.JamFrame && JamFrame.size(v.videoWidth, v.videoHeight); };
+  v.addEventListener('loadedmetadata', shape);
+  v.addEventListener('resize', shape);
   v.addEventListener('error', () => setTimeout(play, 1000));
   v.addEventListener('stalled', () => setTimeout(play, 1000));
   if (src && /^https?:\/\//.test(src)) play();
