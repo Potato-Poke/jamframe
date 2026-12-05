@@ -66,6 +66,13 @@
             font-family: "Iowan Old Style", Palatino, Georgia, serif; }
   #corner .time { font-size: calc(4.4 * var(--u)); line-height: 1.1; }
   #corner .wx { font-size: calc(2.2 * var(--u)); margin-top: calc(0.6 * var(--u)); opacity: 0.8; }
+  /* A code that opens the song on a phone. Bottom right, or top right when the next song takes that corner. */
+  /* Its colours come from the cover, like the caption's: a deep shade of it on a pale tint, never plain black on white.
+     Always dark on light: phones read that way round best. */
+  #qr { position: fixed; bottom: calc(4.5 * var(--u)); right: calc(5.5 * var(--u)); padding: 0.4vmin; border-radius: 1vmin;
+        box-shadow: 0 0.3vmin 1.6vmin rgba(0,0,0,0.22); opacity: 0; transition: opacity 0.7s; pointer-events: none; }
+  #qr.top { bottom: auto; top: calc(4.5 * var(--u)); }
+  #qr img { display: block; width: 7vmin; height: 7vmin; }
   /* Night: the words and corners shrink to 0.8 (--n); the caption takes it in --f's place, the rest through their unit. */
   body.night { --n: 0.8; }
   #lyr, #corner, #next, #station { --u: calc(min(1vh, 1.351vw) * var(--k, 1) * var(--n, 1)); }
@@ -74,6 +81,7 @@
 <canvas id="w"></canvas>
 <div id="cap"><div id="title"></div><div id="by"></div><div id="src"></div></div>
 <div id="next"><small>Up next</small><div></div></div>
+<div id="qr"><img alt=""></div>
 <div id="station"><img alt="" hidden><span></span></div>
 <div id="lyr"></div>
 <div id="clock"><div class="time"></div><div class="date"></div><div class="wx"></div></div>
@@ -85,10 +93,11 @@
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 const cap = document.getElementById('cap'), clock = document.getElementById('clock'), lyr = document.getElementById('lyr');
 const corner = document.getElementById('corner'), next = document.getElementById('next'), stationEl = document.getElementById('station');
+const qrEl = document.getElementById('qr'), qrImg = qrEl.firstChild;
 const MATS = { paper: [232, 226, 215], white: [240, 239, 235], charcoal: [46, 44, 41] }, SHADE = [60, 54, 46];
 const SIZES = { small: 0.8, medium: 1, large: 1.3 };
 let look = { caption: true, align: 'center', fields: ['title', 'artist', 'album'], size: 'medium', mute: 0.5,
-             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', scale: 1, night: false };
+             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', qr: true, scale: 1, night: false };
 let W, H, U, S, X, Y;       // canvas size, the unit sizes are worked out from (see --u), cover edge and position
 let ox = 0, oy = 0;         // burn-in shift, as a share of screen height
 
@@ -103,7 +112,7 @@ function resize() {
   S = Math.round(Math.min(U * look.cover, full * 0.84)); X = Math.round((W - S) / 2 + ox * U); Y = Math.round((H - S) / 2 + oy * U);
   document.documentElement.style.setProperty('--k', look.scale || 1);
   document.documentElement.style.setProperty('--s', `min(calc(${look.cover * 100} * var(--u)), calc(84 * min(1vh, 1.351vw)))`);
-  cap.style.transform = clock.style.transform = corner.style.transform = `translate(calc(${ox * 100} * var(--u)), calc(${oy * 100} * var(--u)))`;
+  cap.style.transform = clock.style.transform = corner.style.transform = qrEl.style.transform = `translate(calc(${ox * 100} * var(--u)), calc(${oy * 100} * var(--u)))`;
   linesKey = '';              // lyrics may need a different layout at this shape
 }
 
@@ -571,8 +580,24 @@ function setLyrics() {
   else lyr.replaceChildren(div('one'));
 }
 
+// The song's QR code, crossfaded when the song changes. Only over a cover: not on the wall or with nothing playing.
+let qrFor = null;
+qrImg.onload = () => { if (qrFor) qrEl.style.opacity = 0.8; };
+const hex = c => c.map(v => v.toString(16).padStart(2, '0')).join('');
+function qrTick() {
+  const on = look.qr && wanted.link && shown && !shown.wall && !busy && wanted.art;
+  const avg = on && shown.avg || [128, 128, 128], light = mix(avg, [255, 255, 255], 0.86), dark = mix(avg, [0, 0, 0], 0.8);
+  const want = on ? `qr.svg?u=${encodeURIComponent(wanted.link)}&d=${hex(dark)}&l=${hex(light)}` : null;
+  qrEl.classList.toggle('top', look.upnext !== 'off');
+  if (want === qrFor) return;
+  qrFor = want;
+  qrEl.style.opacity = 0;
+  setTimeout(() => { if (qrFor === want && want) { qrImg.src = want; qrEl.style.background = rgb(light); } }, 750);
+}
+
 // The next song: always, or only as this one ends.
 function nextTick() {
+  qrTick();
   const n = wanted.next, near = wanted.duration && basePos !== null && wanted.duration - at() < 20;
   next.lastChild.textContent = n ? [n.title, n.artist].filter(Boolean).join(' \u2014 ') : '';
   const st = wanted.station, img = stationEl.firstChild, logo = st && look.station === 'logo' && st.logo;

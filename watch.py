@@ -11,6 +11,7 @@ Rooms and everything else adjustable are edited at http://<this-computer>:8765/s
 
 Usage: python watch.py
 """
+import functools
 import hashlib
 import html
 import re
@@ -85,18 +86,31 @@ class Watcher:
             if now - self.quiet_since >= self.grace:
                 self.restore()
 
-    def style(self):
-        """Everything the still depends on: when any of it changes, the still is made again."""
-        look, made = self.look or {}, {}
+    def prepare(self, ahead):
+        """The next song is known: a Frame makes its still in advance. Nothing to do here."""
+
+    def style(self, look=None, info=None):
+        """Everything the still depends on: when any of it changes, the still is made again.
+        look, info: instead of the current ones, for a still made ahead of time."""
+        look, info, made = look or self.look or {}, info or self.info, {}
         for k in ("style", "mute", "mat", "cover", "grain", "scale", "caption", "align", "fields", "size"):
             made[k] = look.get(k)
-        if look.get("caption") and self.info:        # a captioned still is the song's, not just the album's
-            made["words"] = {k: self.info.get(k, "") for k in ("title", "artist", "album") if k in (look.get("fields") or [])}
+        if look.get("caption") and info:             # a captioned still is the song's, not just the album's
+            made["words"] = {k: info.get(k, "") for k in ("title", "artist", "album") if k in (look.get("fields") or [])}
+        if look.get("qr") and info and info.get("title"):     # only what is already known: see link()
+            made["link"] = _links.get((info["title"], info.get("artist", "")))
         return made
 
-    def still(self, art, made):
-        look = {k: v for k, v in made.items() if v is not None and k != "words"}
-        return treat_bytes(self.fetch(art), look, made.get("words"))
+    def link(self, info=None, look=None):
+        """Look up the song's song.link address (a network call, cached) so that style() has it. Called before a
+        still is made, so a still is not made once without its QR code and again with it."""
+        info, look = info or self.info, look or self.look or {}
+        if look.get("qr") and info and info.get("title"):
+            find_link(info["title"], info.get("artist", ""))
+
+    def still(self, art, made, data=None):
+        look = {k: v for k, v in made.items() if v is not None and k not in ("words", "link")}
+        return treat_bytes(data or self.fetch(art), look, made.get("words"), made.get("link"))
 
     def show(self, art):
         state = self.tv.call("GET", "/api/state")
@@ -153,10 +167,16 @@ FRAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frame.json")
 
 def frame_art():
     """samsungtvws's SamsungTVArt, opened the way a 2019 Frame needs: it may say "clientConnect" (another app on its
-    art channel) before "ready", which the library takes for a refusal."""
+    art channel) before "ready", or pass on an art-mode event before the connect answer; the library takes either
+    for a refusal."""
     from samsungtvws.art import SamsungTVArt
     from samsungtvws.connection import SamsungTVWSConnection
     from samsungtvws.event import MS_CHANNEL_READY_EVENT
+    from samsungtvws import connection
+    # A Frame tells every new client about art-mode events (d2d_service_message: "art_mode_changed",
+    # "image_selected") and may do so before the connect answer, which the library takes for a refusal.
+    if "d2d_service_message" not in connection.IGNORE_EVENTS_AT_STARTUP:
+        connection.IGNORE_EVENTS_AT_STARTUP = tuple(connection.IGNORE_EVENTS_AT_STARTUP) + ("d2d_service_message",)
 
     class Art(SamsungTVArt):
         def open(self):
@@ -170,12 +190,23 @@ def frame_art():
     return Art
 
 
+def locked(method):
+    """One thing at a time on a Frame: a show, a restore and a cleanup never overlap."""
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return run
+
+
 class FrameWatcher(Watcher):
     """The same job on a Samsung Frame, through its own art mode: the cover is uploaded as one of "My Photos",
     shown, and afterwards the picture that was up is put back and ours deleted. Nothing is installed on the TV.
-    It only ever acts while the TV is showing art: a Frame that is being watched, or is off, is left alone."""
+    It only ever acts while the TV is showing art: a Frame that is being watched, or is off, is left alone.
+    background: step() only hands the state to a worker thread, which acts on the newest one: a song change takes
+    seconds, and the loop that calls step() has other rooms to serve. What goes wrong there comes back from the next step()."""
 
-    def __init__(self, address, fetch=None, connect=None, memory=FRAMES, power=None, knock=None):
+    def __init__(self, address, fetch=None, connect=None, memory=FRAMES, power=None, knock=None, background=False):
         super().__init__(None, fetch)
         self.address, self.memory = address, memory
         self.connect = connect      # address -> an open samsungtvws SamsungTVArt (or a stand-in, in check.py)
@@ -187,6 +218,12 @@ class FrameWatcher(Watcher):
         self.hush = None            # when the music stopped, for letting go of "took"
         self.power = power or self.ask_power
         self.knock = knock or self.wake_on_lan
+        self.background, self.lock = background, threading.RLock()
+        self.cond = threading.Condition()   # guards wanted, busy and failed
+        self.wanted, self.busy, self.failed = None, False, None    # the newest (art, now, info) not yet taken; at work; the error to report
+        self.worker = None
+        self.cache, self.cache_lock = {}, threading.Lock()         # (cover URL, made as json) -> still (JPEG), the last three
+        self.prepared = None        # what the next song's still was last made for
 
     def step(self, art, now=None, info=None):
         now = time.time() if now is None else now
@@ -196,7 +233,86 @@ class FrameWatcher(Watcher):
             self.hush = self.hush or now
             if now - self.hush >= self.grace:
                 self.took = False
-        super().step(art, now, info)
+        if not self.background:
+            return super().step(art, now, info)
+        with self.cond:
+            self.wanted = (art, now, info)  # a state not yet taken is dropped: only the newest matters
+            if not self.worker:
+                self.worker = threading.Thread(target=self.work, daemon=True)
+                self.worker.start()
+            self.cond.notify_all()
+            failed, self.failed = self.failed, None
+        if failed:
+            raise failed                    # what the worker met since the last step, where the loop expects it
+
+    def work(self):
+        while True:
+            with self.cond:
+                while self.wanted is None:
+                    self.cond.wait()
+                (art, now, info), self.wanted, self.busy = self.wanted, None, True
+            failed = None
+            try:
+                Watcher.step(self, art, now, info)
+            except OSError as e:
+                failed = e
+            except Exception as e:
+                failed = OSError("Samsung Frame: %s" % e)
+            with self.cond:
+                self.busy, self.failed = False, failed
+                self.cond.notify_all()
+
+    def wait(self):
+        """Until the worker has caught up with every step() so far (for check.py)."""
+        with self.cond:
+            self.cond.wait_for(lambda: self.wanted is None and not self.busy, 30)
+
+    def superseded(self, art):
+        """A different cover has been asked for since: what is being done for this one is not wanted."""
+        with self.cond:
+            return self.wanted is not None and self.wanted[0] != art
+
+    def make(self, art, made, took=None):
+        """The still for this cover and style, from the cache or made now (and kept: the last three)."""
+        key = (art, json.dumps(made, sort_keys=True))
+        with self.cache_lock:
+            if key in self.cache:
+                if took is not None:
+                    took.append(("cached", 0))
+                return self.cache[key]
+        at = time.time()
+        cover = self.fetch(art)
+        fetched = time.time()
+        picture = self.still(art, made, cover)
+        if took is not None:
+            took += [("fetch", fetched - at), ("still", time.time() - fetched)]
+        with self.cache_lock:
+            self.cache[key] = picture
+            while len(self.cache) > 3:
+                del self.cache[next(iter(self.cache))]
+        return picture
+
+    def prepare(self, ahead):
+        """ahead: the next song ({title, artist} and maybe art), or None. Its still is made now, in the background,
+        for show() to find: the cover is Spotify's, or looked up by name."""
+        if not ahead or not ahead.get("title") or not self.before:
+            return
+        info = {"title": ahead["title"], "artist": ahead.get("artist", ""), "album": ahead.get("album", "")}
+        made = self.style(self.look, info)      # the album is not known: a caption with it is then another still
+        wanted = (ahead.get("art"), info["title"], info["artist"], json.dumps(made, sort_keys=True))
+        if wanted == self.prepared:
+            return
+        self.prepared = wanted
+
+        def ready(art=ahead.get("art")):
+            try:
+                art = art or find_cover(info["artist"], info["title"])
+                self.link(info, self.look)
+                if art:
+                    self.make(art, self.style(self.look, info))     # with its QR code, now that it is known
+            except Exception as e:              # only a head start: show() does it all itself when this fails
+                print("could not prepare %s: %s" % (info["title"], e), flush=True)
+        threading.Thread(target=ready, daemon=True).start()
 
     def ask_power(self):
         """ "on", "standby", or None when the TV answers nothing (older Frames leave the network when off).
@@ -232,18 +348,22 @@ class FrameWatcher(Watcher):
         knocking: a Frame that is off answers nothing, and waiting on it would hold up every other room."""
         if time.time() < self.rest_until:
             raise OSError(self.why)
-        try:
-            if self.connect:
-                return self.connect(self.address)
-            import urllib3
-            urllib3.disable_warnings()      # the TV's own certificate is self-signed; there is nothing to check it against
-            tv = frame_art()(self.address, port=8002, timeout=8, name="JamFrame",
-                              token_file=os.path.join(os.path.dirname(self.memory), "frame-token-" + self.address))
-            tv.open()
-            return tv
-        except Exception as e:              # the library raises its own errors, the socket's, and plain ones
-            self.rest_until, self.why = time.time() + 30, "Samsung Frame at %s: %s" % (self.address, e or type(e).__name__)
-            raise OSError(self.why)
+        for again in (True, False):
+            try:
+                if self.connect:
+                    return self.connect(self.address)
+                import urllib3
+                urllib3.disable_warnings()      # the TV's own certificate is self-signed; there is nothing to check it against
+                tv = frame_art()(self.address, port=8002, timeout=8, name="JamFrame",
+                                  token_file=os.path.join(os.path.dirname(self.memory), "frame-token-" + self.address))
+                tv.open()
+                return tv
+            except Exception as e:              # the library raises its own errors, the socket's, and plain ones
+                if again and not isinstance(e, TimeoutError):
+                    time.sleep(0.3)             # a 2019 Frame may send a leftover event (d2d "image_selected") before the connect: once more
+                    continue
+                self.rest_until, self.why = time.time() + 30, "Samsung Frame at %s: %s" % (self.address, e or type(e).__name__)
+                raise OSError(self.why)
 
     def ours(self, keep=..., key=""):
         """The pictures we have uploaded to this TV and not yet deleted; with keep, set that list.
@@ -259,6 +379,7 @@ class FrameWatcher(Watcher):
                 json.dump(known, f)
         return known.get(key + self.address, None if key else [])
 
+    @locked
     def cleanup(self, keep=None):
         """Delete covers we uploaded, including ones a crashed run left behind."""
         stale = [i for i in self.ours() if i != keep]
@@ -272,11 +393,23 @@ class FrameWatcher(Watcher):
                 tv.close()
         self.ours([keep] if keep else [])
 
+    @locked
     def show(self, art):
         if time.time() < self.rest_until:
             if self.why:
                 raise OSError(self.why)
             return                              # it is being watched: asked again shortly, quietly
+        began, took = time.time(), []           # where the time goes, for the log
+        self.link()
+        made, still, ready = self.style(), [], {}
+
+        def prepare():                          # the still is made while the TV is being talked to
+            try:
+                ready["picture"] = self.make(art, made, still)
+            except Exception as e:
+                ready["error"] = e
+        maker = threading.Thread(target=prepare, daemon=True)
+        maker.start()
         if self.power() != "on":                # asleep: wake it if we may, and come back when it has had time
             if self.wake and self.knock():
                 self.woke = time.time()
@@ -285,22 +418,37 @@ class FrameWatcher(Watcher):
                 self.rest_until, self.why = time.time() + 30, "Samsung Frame at %s: it is asleep" % self.address
             raise OSError(self.why)
         tv = self.frame()
+        took.append(("connect", time.time() - began))
         try:
-            if tv.get_artmode() != "on" and (time.time() - self.woke < 120 or (self.take and not self.took)):
+            at = time.time()
+            mode = tv.get_artmode()             # asked once: each answer takes about a second on a 2019 Frame
+            if mode != "on" and (time.time() - self.woke < 120 or (self.take and not self.took)):
                 tv.set_artmode("on")            # we woke it a moment ago, or this room asks: on to its art
                 self.took = self.take
                 time.sleep(2)
-            if tv.get_artmode() != "on":        # someone is watching TV (or just switched to it mid-album)
+                mode = tv.get_artmode()
+            took.append(("art mode", time.time() - at))
+            if mode != "on":                    # someone is watching TV (or just switched to it mid-album)
                 self.rest_until, self.why = time.time() + 15, None
                 if self.before:
                     self.before = self.shown = self.art = self.made = self.quiet_since = None
                 return
             if not self.before:
                 self.before = {"picture": tv.get_current().get("content_id")}
-            made = self.style()
-            new = tv.upload(self.still(art, made), matte="none", portrait_matte="none", file_type="jpg")    # our mat is in the picture
+            waited = time.time()
+            maker.join()
+            if "error" in ready:
+                raise ready["error"]
+            took += still + [("wait", time.time() - waited)]
+            if self.superseded(art):            # skipped meanwhile: not worth uploading
+                return
+            at = time.time()
+            new = tv.upload(ready["picture"], matte="none", portrait_matte="none", file_type="jpg")    # our mat is in the picture
+            took.append(("upload", time.time() - at))
             self.ours(self.ours() + [new])      # written down before it is shown, in case we stop right here
+            at = time.time()
             tv.select_image(new, show=True)
+            took.append(("select", time.time() - at))
             self.shown, self.art, self.made = new, art, made
         except OSError:
             raise
@@ -308,9 +456,13 @@ class FrameWatcher(Watcher):
             raise OSError("Samsung Frame: %s" % e)
         finally:
             tv.close()
+        at = time.time()
         self.cleanup(keep=self.shown)
-        print("showing", art, flush=True)
+        took.append(("cleanup", time.time() - at))
+        print("showing", art, "with a QR code" if made.get("link") else "without a QR code",
+              "in %.1f s (%s)" % (time.time() - began, ", ".join("%s %.1f" % t for t in took)), flush=True)
 
+    @locked
     def restore(self):
         """Music is over: put back the picture that was up."""
         tv = self.frame()
@@ -325,6 +477,7 @@ class FrameWatcher(Watcher):
         self.release()
         print("restored", flush=True)
 
+    @locked
     def release(self):
         self.before = self.shown = self.art = self.made = self.quiet_since = None
         self.cleanup()
@@ -422,6 +575,35 @@ def find_cover(artist, title, album="", sure=False):
     plain = lambda text: re.sub(r"[^a-z0-9]", "", text.lower())
     same = album and from_album and (plain(album) in plain(from_album) or plain(from_album) in plain(album))
     return url if url and (same or not sure) else None
+
+
+_links = {}      # (title, artist) -> its song.link URL, or None when there is none (misses are kept too)
+
+
+def itunes_search(term):
+    """Apple's song matches for a search, as the iTunes Search API lists them."""
+    import requests
+    return requests.get("https://itunes.apple.com/search", timeout=6, params={"term": term, "entity": "song", "limit": 5}).json().get("results") or []
+
+
+def find_link(title, artist, uri="", search=itunes_search):
+    """The song.link page of a song, where a phone picks Spotify or Apple Music; None when it cannot be found.
+    A Spotify track id (uri: "spotify:track:<id>") is exact. Without one Apple's catalogue is searched by name and
+    the first result whose song and artist loosely match is taken: a wrong song is worse than no code."""
+    found = re.fullmatch(r"spotify:track:([0-9A-Za-z]{22})", uri or "")
+    if found:
+        return "https://song.link/s/" + found[1]
+    key = (title, artist)
+    if key not in _links:
+        plain = lambda text: re.sub(r"[^a-z0-9]", "", re.sub(r"[(\[].*?[)\]]|\bfeat\b.*|\bft\b.*", "", text.lower()))
+        near = lambda a, b: bool(a and b and (a in b or b in a))
+        try:
+            hits = search(("%s %s" % (title, artist)).strip())
+            _links[key] = next(("https://song.link/i/%s" % h["trackId"] for h in hits
+                                if near(plain(title), plain(h.get("trackName", ""))) and near(plain(artist), plain(h.get("artistName", "")))), None)
+        except (OSError, ValueError, KeyError):
+            return None      # not cached: a network blip should not hide the code for the whole song
+    return _links[key]
 
 
 RADIO = ("x-sonosapi-hls:", "x-sonosapi-stream:", "x-sonosapi-radio:", "x-rincon-mp3radio:")   # SiriusXM is the first
@@ -562,13 +744,15 @@ class Room:
         self.source = None       # where the music comes from now: "Sonos", "Control4", "record", "HomePod", or another room's name
         self.display = Display(fetch, room=name)
         self.watcher = (None if not tv_address
-                        else FrameWatcher(tv_address[len("samsung:"):], fetch) if tv_address.startswith("samsung:")
+                        else FrameWatcher(tv_address[len("samsung:"):], fetch, background=True) if tv_address.startswith("samsung:")
                         else Watcher(Tv(tv_address), fetch))
         self.held, self.heard = (None, None), 0   # the page keeps the cover through pauses shorter than the grace too
         self.clean = False
         self.error = None        # why the last round failed, for the settings page
         self.song = None         # the song self.display.lyrics was looked up for
         self.beat = None         # the song self.display.tempo was looked up for
+        self.linking = None      # (title, artist, Spotify uri) self.display.link was looked up for
+        self.uri = ""            # the Spotify uri of what a HomePod plays, when it says
         self.began = (None, 0)   # (song, when we first saw it): our own clock for sources that give no position
 
     def listen(self, conf, control4, find=None, homepods=None):
@@ -579,7 +763,7 @@ class Room:
         names = [self.name] + [name for name in conf["hears"].get(self.name, []) if find]
         sources = [(self.speaker, self.c4)] + [find(name) for name in names[1:]]
         for (speaker, room_id), name in zip(sources, names):
-            self.ahead, kind = None, "Sonos"
+            self.ahead, kind, self.uri = None, "Sonos", ""
             if speaker:
                 playing = now_playing(speaker, conf["ignore"])
             else:
@@ -598,8 +782,9 @@ class Room:
                 elif room_id in spinners:
                     spinners.pop(room_id).stop()
             if not playing and homepods:
-                playing = from_homepod(homepods.now(name), homepods.cover)
-                kind = "HomePod"
+                heard = homepods.now(name)
+                playing, kind = from_homepod(heard, homepods.cover), "HomePod"
+                self.uri = heard and heard.get("id") or ""
             if playing:
                 self.source = kind if name == self.name else name
                 return playing
@@ -636,6 +821,18 @@ class Room:
                 self.display.position = (spot["progress"], spot["at"])
                 self.display.duration = spot["duration"] or playing[3]
                 self.display.extra = {k: spot[k] for k in ("next", "liked", "source")}
+            uri = self.uri
+            if spot and spot["playing"] and spot["title"].strip().lower() == playing[1]["title"].strip().lower():
+                uri = spot["uri"]
+            named = mine["qr"] and playing[1]["title"] and (playing[1]["title"], playing[1]["artist"], uri)
+            if named != self.linking:    # the lookup is a network call: not in this loop
+                self.linking, self.display.link = named, None
+                if named:
+                    def look_up(display=self.display, wanted=named):
+                        found = find_link(*wanted)
+                        if self.linking == wanted:
+                            display.link = found
+                    threading.Thread(target=look_up, daemon=True).start()
             beat = mine["waves"] != "off" and playing[1]
             if beat != self.beat:        # the tempo takes a second or two to work out: not in this loop
                 self.beat, self.display.tempo = beat, None
@@ -653,6 +850,7 @@ class Room:
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
             self.watcher.step(playing and playing[0], info=playing and playing[1])
+            self.watcher.prepare(playing and self.display.extra.get("next"))
 
     def status(self):
         return {"speaker": bool(self.speaker) or self.c4 is not None or self.homepod, "playing": self.display.info if self.display.url else None,

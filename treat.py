@@ -170,9 +170,10 @@ def pick_style(data):
     return "pop" if S > 0.45 else "aurora"
 
 
-def treat(cover, look=None, caption=None):
+def treat(cover, look=None, caption=None, link=None):
     """PIL image in, 3840x2160 PIL image out. look: any of LOOK's settings; the rest take its values.
-    caption: {"title", "artist", "album"} of the song, printed under the cover as the page does."""
+    caption: {"title", "artist", "album"} of the song, printed under the cover as the page does.
+    link: the song's song.link address, drawn as the page's QR code in the bottom-right corner."""
     look = {**LOOK, **(look or {})}
     edge = round(H * min(look["cover"] * look["scale"], 0.84))
     full = cover.convert("RGB")
@@ -242,18 +243,43 @@ def treat(cover, look=None, caption=None):
             draw = ImageDraw.Draw(canvas, "RGBA")
         for at, text, font, alpha in placed:
             draw.text(at, text, font=font, fill=ink + (alpha,))
-    if not look["grain"]:
-        return canvas
+    if look["grain"]:                   # paper grain over mat and cover alike
+        grain = Image.effect_noise((W // 2, H // 2), 14).resize((W, H), Image.BILINEAR)
+        canvas = Image.blend(canvas, grain.convert("RGB"), 0.05)
+    if link:                            # after the grain: a phone reads a crisp code best
+        _qr(canvas, link, avg)
+    return canvas
 
-    # Paper grain over mat and cover alike.
-    grain = Image.effect_noise((W // 2, H // 2), 14).resize((W, H), Image.BILINEAR)
-    return Image.blend(canvas, grain.convert("RGB"), 0.05)
+
+def _qr(canvas, link, avg):
+    """The page's QR code, as the page draws it: a deep shade of the cover on a pale tint of it, on a rounded tile
+    with a soft shadow, 7% of the screen's height, bottom right."""
+    import segno
+    light = tuple(round(v + (255 - v) * 0.86) for v in avg)
+    dark = tuple(round(v * 0.2) for v in avg)
+    rows = segno.make(link, error="m").matrix
+    n, side = len(rows) + 4, round(H * 0.07)        # with a quiet border of two modules, like the page's
+    scale = max(1, side // n)
+    code = Image.new("RGB", (n, n), light)
+    code.putdata([dark if 2 <= r < n - 2 and 2 <= c < n - 2 and rows[r - 2][c - 2] else light
+                  for r in range(n) for c in range(n)])
+    code = code.resize((n * scale, n * scale), Image.NEAREST)
+    pad, radius = round(H * 0.004), round(H * 0.01)
+    size = code.width + 2 * pad
+    x, y = W - round(H * 0.055) - size, H - round(H * 0.045) - size
+    shadow = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(shadow).rounded_rectangle((x, y + round(H * 0.003), x + size, y + size + round(H * 0.003)), radius, fill=56)
+    canvas.paste((0, 0, 0), (0, 0), shadow.filter(ImageFilter.GaussianBlur(H * 0.008)))
+    tile = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(tile).rounded_rectangle((0, 0, size - 1, size - 1), radius, fill=255)
+    canvas.paste(light, (x, y), tile)
+    canvas.paste(code, (x + pad, y + pad))
 
 
-def treat_bytes(data, look=None, caption=None):
+def treat_bytes(data, look=None, caption=None, link=None):
     """Cover file bytes in, JPEG bytes out."""
     out = io.BytesIO()
-    treat(Image.open(io.BytesIO(data)), look, caption).save(out, "JPEG", quality=90)
+    treat(Image.open(io.BytesIO(data)), look, caption, link).save(out, "JPEG", quality=90)
     return out.getvalue()
 
 

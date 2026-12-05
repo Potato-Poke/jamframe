@@ -9,6 +9,7 @@ Preview without Sonos: python display.py cover1.jpg cover2.jpg ...   (cycles thr
 """
 import hashlib
 import hmac
+import io
 import json
 import os
 import random
@@ -19,6 +20,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import segno
 
 from treat import pick_style
 
@@ -58,6 +61,7 @@ LOOK = {                    # every one of these can be overridden per room
     "grain": True,
     "brightness": 1,
     "night": {"on": False, "from": "21:00", "to": "07:00", "brightness": 0.3},
+    "qr": True,             # a small QR code in a corner while music plays: it opens the song on a phone
     "shift": False,         # move the picture a few pixels now and then (burn-in)
     "grace": 60,            # seconds of silence before a screen is given back
     "idle": "black",        # with no music: "black", "last" (keep the cover up) or "clock"
@@ -81,9 +85,11 @@ DEFAULTS = {
     "weather": {"on": False, "place": "", "unit": "F"},   # shown with the clock, and in a corner of a kept cover
     "spotify": {"client_id": ""},   # of your app at developer.spotify.com; see spotify.py
     "by_ear": ["Turntable"],        # Control4 sources with no song of their own, named by listening: see recognise.py
+    "door": {"stream": "", "rooms": [], "seconds": 30},   # the doorbell camera: a page the TV loads (go2rtc's player),
+                                                          # the rooms whose TV shows it, and how long it stays
 }
 REFERENCE = 75      # inches: the TV size the look settings are judged on when "same_size" is on
-PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "wall", "upnext", "station"]   # what a TV page needs
+PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "qr", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "wall", "upnext", "station"]   # what a TV page needs
 
 number = lambda v, lo, hi: type(v) in (int, float) and lo <= v <= hi
 clock = lambda v: isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)
@@ -111,6 +117,7 @@ VALID = {
     "brightness": lambda v: number(v, 0.05, 1),
     "night": lambda v: window(v, ("brightness",)) and number(v["brightness"], 0.05, 1),
     "shift": lambda v: isinstance(v, bool),
+    "qr": lambda v: isinstance(v, bool),
     "grace": lambda v: number(v, 0, 3600),
     "idle": lambda v: v in ("black", "last", "clock"),
     "clock": lambda v: v in CLOCKS,
@@ -136,6 +143,10 @@ VALID = {
         for name, others in v.items()),
     "spotify": lambda v: (isinstance(v, dict) and set(v) == {"client_id"} and isinstance(v["client_id"], str)
                           and re.fullmatch(r"[0-9A-Za-z]{0,64}", v["client_id"])),
+    "door": lambda v: (isinstance(v, dict) and set(v) == {"stream", "rooms", "seconds"} and isinstance(v["stream"], str)
+                       and len(v["stream"]) <= 500 and re.fullmatch(r"(https?://\S+)?", v["stream"])
+                       and isinstance(v["rooms"], list) and all(isinstance(x, str) and 0 < len(x) <= 64 for x in v["rooms"])
+                       and number(v["seconds"], 5, 300)),
     "pin": lambda v: isinstance(v, str) and re.fullmatch(r"\d{0,12}", v),
 }
 
@@ -236,6 +247,7 @@ class Display:
         self.auto = None            # the style picked for the current cover, for settings' "auto"
         self.history = []           # [(cover name, when it was shown)], newest first: what the wall shows
         self.ended = None           # when the music stopped, after a cover
+        self.link = None            # song.link page of the song playing, when wanted and found
         self.extra = {}             # next, liked, source (from Spotify, when it is playing this song); station (on radio)
 
     def pick(self):
@@ -299,6 +311,7 @@ class Display:
                 "from": "cover/" + names[-2] if len(names) > 1 else None,
                 "lyrics": self.lyrics if self.url else None, "position": at if self.url else None,
                 "bpm": self.tempo if self.url else None, "duration": self.duration if self.url else None,
+                "link": self.link if self.url else None,
                 **{k: self.extra.get(k) if self.url else None for k in ("next", "liked", "source", "station")}}
 
 
@@ -317,6 +330,8 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
             return f.read(), "text/html; charset=utf-8"
 
     as_json = lambda obj: (json.dumps(obj).encode(), "application/json")
+    bell = threading.Condition()
+    ring = {"n": 0, "at": 0.0}      # how many times the doorbell has rung, and when last; guarded by bell
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -349,6 +364,18 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 body, kind = page("index.html")
             elif url.path == "/settings":
                 body, kind = page("settings.html")
+            elif url.path == "/door.html":       # plays the doorbell camera in the TV's doorbell window
+                body, kind = page("door.html")
+            elif url.path == "/qr.svg":      # a phone scans it off the TV; only song.link addresses, so this is no open generator
+                target = parse_qs(url.query).get("u", [""])[0]
+                if not target.startswith("https://song.link/") or len(target) > 200:
+                    return self.send_error(400, "not a song.link address")
+                # colours from the page (the cover's own, dark on light); anything else falls back to black on white
+                colour = lambda k, plain: "#" + (lambda v: v if re.fullmatch(r"[0-9a-f]{6}", v) else plain)(parse_qs(url.query).get(k, [""])[0])
+                out = io.BytesIO()
+                segno.make(target, error="m").save(out, kind="svg", border=2, scale=4, dark=colour("d", "111111"),
+                                                   light=colour("l", "ffffff"), xmldecl=False)
+                body, kind = out.getvalue(), "image/svg+xml"
             elif url.path == "/apple-touch-icon.png":     # the icon iOS puts on the home screen
                 with open(os.path.join(HERE, "display", "apple-touch-icon.png"), "rb") as f:
                     body, kind = f.read(), "image/png"
@@ -374,6 +401,16 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 body, kind = as_json(dict(spotify.status() if spotify else {"connected": False}, configured=bool(client), redirect=back))
             elif url.path == "/control4/status":
                 body, kind = as_json(control4.status() if control4 else {"connected": False})
+            elif url.path == "/door":
+                # long poll: the TV says the last ring it knows of and is answered when there is a newer one
+                after = parse_qs(url.query).get("after", ["-1"])[0]
+                with bell:
+                    if re.fullmatch(r"\d{1,9}", after):
+                        bell.wait_for(lambda: ring["n"] > int(after), 25)
+                    n, at = ring["n"], ring["at"]
+                door = settings(path)["door"]      # fresh: the wait may have been long
+                heard = re.fullmatch(r"\d{1,9}", after) and n > int(after) and room in door["rooms"] and time.time() - at < 20
+                body, kind = as_json({"n": n, "ring": bool(heard), "stream": door["stream"], "seconds": door["seconds"]})
             elif url.path == "/weather":
                 body, kind = as_json(weather() if weather else None)
             elif cover:
@@ -383,14 +420,14 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 return
             self.send_response(200)
             self.send_header("Content-Type", kind)
-            self.send_header("Cache-Control", "no-store" if kind != "image/jpeg" else "max-age=3600")
+            self.send_header("Cache-Control", "max-age=86400" if url.path == "/qr.svg" else "no-store" if kind != "image/jpeg" else "max-age=3600")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
         def do_POST(self):
             # JSON only: a web page elsewhere cannot send that here without a preflight we never answer
-            if self.path not in ("/settings.json", "/play", "/spotify", "/control4", "/remote") or self.headers.get("Content-Type") != "application/json":
+            if self.path not in ("/settings.json", "/play", "/spotify", "/control4", "/remote", "/door") or self.headers.get("Content-Type") != "application/json":
                 return self.send_error(404)
             pin = settings(path)["pin"]
             if pin and not hmac.compare_digest(pin.encode(), (self.headers.get("X-Pin") or "").encode()):
@@ -399,6 +436,13 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 if self.path == "/play":
                     displays[body["room"]].play(body.get("transition"))
+                elif self.path == "/door":
+                    if body["action"] != "ring":
+                        raise ValueError("not an action")
+                    with bell:
+                        ring["n"] += 1
+                        ring["at"] = time.time()
+                        bell.notify_all()
                 elif self.path == "/remote":
                     if not remote or body["action"] not in ("play", "pause", "next", "previous"):
                         raise ValueError("not an action")

@@ -202,6 +202,16 @@ assert post_to("play", {"room": "Playroom", "transition": "sleeve"}) == 204 and 
 st = json.loads(get("/state?room=Playroom"))
 assert st["play"] == 1 and st["demo"]["transition"] == "sleeve" and st["from"] and st["from"] != st["art"]
 
+# the doorbell: a ring wakes the long poll of a listed room only
+assert post({"door": {"stream": "http://cam/", "rooms": ["Playroom"], "seconds": 20}}) == 204
+assert post({"door": {"stream": "ftp://x", "rooms": [], "seconds": 20}}) == 400 and post({"door": {"stream": "", "rooms": "x", "seconds": 20}}) == 400
+door = lambda room, after: json.loads(get("/door?room=%s&after=%s" % (room, after)))
+assert door("Playroom", -1) == {"n": 0, "ring": False, "stream": "http://cam/", "seconds": 20}
+assert post_to("door", {"action": "bogus"}) == 400 and post_to("door", {"action": "ring"}) == 204
+assert door("Playroom", 0)["ring"] is True and door("Playroom", 0)["n"] == 1 and door("Game%20Room", 0)["ring"] is False
+assert door("Playroom", -1)["ring"] is False and door("Playroom", -1)["n"] == 1
+print("door ok")
+
 # with a PIN set, changes need it, and the PIN itself is never handed out
 assert post({"pin": "2468"}) == 204
 assert post({"seconds": 9}) == 403 and post_to("play", {"room": "Playroom"}) == 403
@@ -492,6 +502,48 @@ no_mac = watch.FrameWatcher("10.0.0.99", memory=os.path.join(tempfile.mkdtemp(),
 assert no_mac.wake_on_lan() is False and no_mac.ours(key="mac ") is None    # never seen awake: nothing to wake it with
 no_mac.ours("aa:bb:cc:dd:ee:ff", key="mac ")
 assert no_mac.ours(key="mac ") == "aa:bb:cc:dd:ee:ff" and no_mac.ours() == []
+
+# a Frame's work is done off the loop: the newest state wins, errors come back on the next step, a still made ahead is used
+fs.update(mode="on", current="MY_F0002", pictures=["MY_F0001", "MY_F0002"])
+fetched, gate = [], threading.Event()
+def slow_fetch(url):
+    fetched.append(url)
+    if url == "http://a/1": gate.wait(10)
+    return cover.getvalue()
+bg = watch.FrameWatcher("10.0.0.5", fetch=slow_fetch, connect=FakeFrame, power=lambda: "on", memory=os.path.join(tempfile.mkdtemp(), "frame.json"), background=True)
+bg.step("http://a/1", now=0)                                    # returns at once, the worker is busy with the first song
+while not fetched: time.sleep(0.01)
+bg.step("http://a/2", now=3); bg.step("http://a/3", now=6)      # skipped songs: only the newest is kept
+gate.set(); bg.wait()
+assert fetched == ["http://a/1", "http://a/3"] and bg.art == "http://a/3" and len(bg.ours()) == 1 and fs["current"] == bg.ours()[0]
+assert len(fs["pictures"]) == 3                                 # the first song was never uploaded
+bg.look = {"caption": True, "fields": ["title", "artist"], "align": "center", "size": "medium"}
+fetched.clear()
+bg.step("http://a/3", now=9, info={"title": "One", "artist": "A", "album": "B"}); bg.wait()      # restyled: made again
+bg.prepare({"title": "Two", "artist": "A", "art": "http://a/4"}); bg.prepare({"title": "Two", "artist": "A", "art": "http://a/4"})
+while not any(k[0] == "http://a/4" for k in list(bg.cache)): time.sleep(0.01)
+assert fetched[-1] == "http://a/4" and fetched.count("http://a/4") == 1       # once, however often it is asked
+fetched.clear()
+bg.step("http://a/4", now=12, info={"title": "Two", "artist": "A", "album": "B"}); bg.wait()
+assert fetched == [] and bg.art == "http://a/4" and fs["current"] == bg.ours()[0]    # the cached still: nothing fetched
+for n in range(5): bg.make("http://a/9%d" % n, {"n": n})
+assert len(bg.cache) == 3
+fw_err = watch.FrameWatcher("10.0.0.6", connect=unreachable, power=lambda: "on", memory=bg.memory, background=True)
+fw_err.step("http://a/1", now=0); fw_err.wait()                  # the failure is the worker's: the loop hears of it on its next round
+try:
+    fw_err.step("http://a/1", now=3); raise SystemExit("the worker's error was lost")
+except OSError as e:
+    assert "10.0.0.6" in str(e)
+tries = []
+def flaky(address):
+    tries.append(1)
+    if len(tries) == 1: raise ConnectionError("image_selected")   # a leftover event, then the connect
+    return FakeFrame(address)
+real_sleep, time.sleep = time.sleep, lambda s: None
+fw_retry = watch.FrameWatcher("10.0.0.5", fetch=lambda url: cover.getvalue(), connect=flaky, power=lambda: "on", memory=os.path.join(tempfile.mkdtemp(), "frame.json"))
+fw_retry.step("http://a/1", now=0)
+time.sleep = real_sleep
+assert len(tries) == 2 and fw_retry.art == "http://a/1" and not fw_retry.rest_until
 print("frame ok")
 
 # Control4, against a stand-in for its cloud and for a controller: sign-in, a refused one, and reading rooms
@@ -819,4 +871,27 @@ for rooms_, name in (({"Bare": watch.Room("Bare", None, None)}, "Bare"), ({}, "N
 auto_room = watch.Room("Den", None, lambda url: jpeg(dark))
 auto_room.display.auto = "blur"
 assert dp.look(dict(dp.DEFAULTS, style="auto"))["style"] == "auto"      # the wire keeps "auto" only until the handler resolves it
+# the song's link: a Spotify id is exact; otherwise Apple's catalogue by name, first loose match, misses kept
+sid = "4uLU6hMCjMI75M1A2tKUQC"
+assert watch.find_link("Never Gonna Give You Up", "Rick Astley", "spotify:track:" + sid) == "https://song.link/s/" + sid
+asked = []
+def apple(term):
+    asked.append(term)
+    return [{"trackName": "Hello (Live)", "artistName": "Someone Else", "trackId": 1},
+            {"trackName": "Hello - Remastered", "artistName": "Lionel Richie feat. A Friend", "trackId": 42}]
+assert watch.find_link("Hello (Remix)", "Lionel Richie", search=apple) == "https://song.link/i/42"
+assert watch.find_link("Hello (Remix)", "Lionel Richie", search=apple) == "https://song.link/i/42" and len(asked) == 1     # cached
+assert watch.find_link("Other", "Nobody", search=apple) is None and watch.find_link("Other", "Nobody", search=apple) is None and len(asked) == 2     # a miss is cached too
+assert watch.find_link("Hello", "Lionel Richie", "spotify:episode:" + sid, search=lambda term: []) is None
+# the QR code: only for song.link addresses
+qr_url = lambda u: "http://127.0.0.1:%d/qr.svg?u=%s" % (srv.server_port, urllib.parse.quote(u, safe=""))
+with urllib.request.urlopen(qr_url("https://song.link/s/" + sid)) as r:
+    assert r.status == 200 and r.headers["Content-Type"] == "image/svg+xml" and "max-age=86400" in r.headers["Cache-Control"] and b"<svg" in r.read()
+for bad in ("https://evil.example/s/x", "https://song.link/" + "a" * 200, ""):
+    try:
+        urllib.request.urlopen(qr_url(bad))
+        raise AssertionError("allowed")
+    except urllib.error.HTTPError as e:
+        assert e.code == 400, bad
+assert a.page_state()["link"] is None and dp.look(dp.DEFAULTS)["qr"] is True
 print("round 2 ok")

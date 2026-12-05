@@ -122,8 +122,12 @@ class Spotify:
             now["liked"] = bool(liked and liked[0])
         if changed or self.polls % 10 == 0:         # the queue can be rearranged mid-song
             queue = (self.call(client_id, "GET", "/me/player/queue") or {}).get("queue") or []
+            images = ((queue[0].get("album") or {}).get("images") or []) if queue else []
             now["next"] = {"title": queue[0].get("name", ""),
-                           "artist": (queue[0].get("artists") or [{}])[0].get("name", "")} if queue else None
+                           "artist": (queue[0].get("artists") or [{}])[0].get("name", ""),
+                           **({"art": max(images, key=lambda i: i.get("width") or 0).get("url")} if images else {}),
+                           # the album too: a Frame's captioned still for the next song is made ahead with it
+                           **({"album": queue[0]["album"]["name"]} if (queue[0].get("album") or {}).get("name") else {})} if queue else None
         uri = (state.get("context") or {}).get("uri")
         if uri != self.context[0]:
             parts = (uri or "").split(":")       # spotify:playlist:<id>
