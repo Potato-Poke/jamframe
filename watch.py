@@ -213,6 +213,22 @@ def frame_art():
                 self.deadline = None
             self.close()
             raise OSError("no ready from the TV: %s" % frame)
+
+        def _send_art_request(self, *args, **kwargs):
+            # The same for every question once open: the library reads until the answer comes, and a Frame whose
+            # art app stalls (seen just after it was switched from an input) never answers, holding the room for ever
+            self.deadline = time.time() + 30
+            late = threading.Timer(30, lambda: self.connection and self.connection.close())
+            late.start()
+            try:
+                return super()._send_art_request(*args, **kwargs)
+            except Exception as e:
+                if time.time() > self.deadline:
+                    raise NotReady("the TV's art app did not answer within 30 s") from e
+                raise
+            finally:
+                late.cancel()
+                self.deadline = None
     return Art
 
 
