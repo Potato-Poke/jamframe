@@ -30,6 +30,7 @@ class Control4:
         self.rooms = {}         # room id -> {"name", plus the variables in WANTED}: see poll()
         self.gear = {}          # address -> room id, of the amplifiers and controllers: they serve the audio
         self.sources = {}       # device id -> its name ("Turntable")
+        self.video = {}         # device id -> True if it is a video source (an Apple TV): see music_selected()
         self.rest_until, self.rooms_at = 0, 0
 
     @property
@@ -165,6 +166,29 @@ class Control4:
                 return None
             self.sources[device] = (found[0].get("name") if found else "") or ""
         return self.sources[device]
+
+    def music_selected(self, room_id):
+        """Is this room on with a music source selected (Digital Media, a turntable)? Only then is its TV free for
+        covers. False with a video source (an Apple TV, a cable box: someone is watching, whatever else plays) or
+        when the room is off (its TV, if on, was turned on some other way). None if unsure.
+        The Apple TV itself cannot tell: most apps (YouTube TV) leave it saying "idle" while they play."""
+        room = self.rooms.get(room_id) or {}
+        try:
+            device = int(room.get("CURRENT_SELECTED_DEVICE") or 0)
+        except ValueError:
+            return None
+        if str(room.get("POWER_STATE")) != "1" or not device:
+            return False
+        if device not in self.video:
+            found = self.get("/api/v1/items/%d" % device)
+            if found is None:
+                return None
+            caps = (found[0].get("capabilities") if found else None) or {}
+            try:
+                self.video[device] = int(caps.get("video_provider_count") or 0) > 0
+            except (TypeError, ValueError):
+                self.video[device] = False
+        return not self.video[device]
 
     def analogue_stream(self, room_id):
         """(server address, stream id) of an analogue input that reaches this room over the network, or None.

@@ -502,6 +502,9 @@ fw7.rest_until = 0
 fw7.step("http://a/3", now=50)
 time.sleep = real_sleep
 assert fs["mode"] == "on" and fw7.took and len(knocks) == 1  # taken again; never woken
+shown = fs["current"]; fw7.input_busy, fw7.rest_until = (lambda: True), 0     # sports on its Apple TV, which still says
+fw7.step("http://a/4", now=60)                              # art mode "on": no new cover, which would switch the screen to art
+assert fs["current"] == shown and not fw7.before
 no_mac = watch.FrameWatcher("10.0.0.99", memory=os.path.join(tempfile.mkdtemp(), "frame.json"))
 assert no_mac.wake_on_lan() is False and no_mac.ours(key="mac ") is None    # never seen awake: nothing to wake it with
 no_mac.ours("aa:bb:cc:dd:ee:ff", key="mac ")
@@ -934,3 +937,12 @@ try:
 finally:
     _socket.socket = _real
 print("wake ok")
+
+# Control4 frees a room's TV for covers only with music selected: the Apple TV selected (sports) is someone watching
+c4w = control4.Control4(path=os.path.join(tempfile.mkdtemp(), "c4.json"))
+c4w.rooms = {10: {"name": "Living Room", "POWER_STATE": 1, "CURRENT_SELECTED_DEVICE": "235"},
+             64: {"name": "Kitchen", "POWER_STATE": 1, "CURRENT_SELECTED_DEVICE": "100002"},
+             11: {"name": "Den", "POWER_STATE": 0, "CURRENT_SELECTED_DEVICE": 0}}
+c4w.video = {235: True, 100002: False}
+assert c4w.music_selected(10) is False and c4w.music_selected(64) is True and c4w.music_selected(11) is False
+print("control4 watching ok")

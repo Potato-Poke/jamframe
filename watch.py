@@ -522,6 +522,15 @@ class FrameWatcher(Watcher):
                 ready["error"] = e
         maker = threading.Thread(target=prepare, daemon=True)
         maker.start()
+        if self.input_busy and self.input_busy():
+            # Someone is watching: Control4 has a video source (the Apple TV) selected in this room, or the room's
+            # Apple TV is playing or paused. Hands off entirely, before waking it and even to show a cover: a Frame
+            # on its Apple TV input can still say art mode is "on", and showing a picture then switches the screen
+            # to art, so every new song would take the TV back.
+            self.rest_until, self.why = time.time() + 30, None
+            if self.before:
+                self.before = self.shown = self.art = self.made = self.quiet_since = None
+            return
         if self.power() != "on":                # asleep: wake it if we may, and come back when it has had time
             if self.wake and self.knock():
                 self.woke = time.time()
@@ -972,12 +981,16 @@ class Room:
                 seen["style"] = self.display.auto or "print"
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
-            self.watcher.input_busy = self.watcher.input_busy or (lambda name=self.name: apple_tv_busy(name))
+            if control4 and self.c4 is not None:     # Control4 knows: only music selected frees the TV
+                self.watcher.input_busy = lambda c4=control4, room=self.c4: c4.music_selected(room) is not True
+            elif not self.watcher.input_busy:
+                self.watcher.input_busy = lambda name=self.name: apple_tv_busy(name)
             self.watcher.step(playing and playing[0], info=playing and playing[1])
             self.watcher.prepare(playing and self.display.extra.get("next"))
 
     def status(self):
         return {"speaker": bool(self.speaker) or self.c4 is not None or self.homepod, "playing": self.display.info if self.display.url else None,
+                "art": self.display.url,     # the cover's address, for other screens (the kitchen dashboard)
                 "tv": self.tv, "error": self.error, "app": time.time() - self.display.tv_seen < 15,
                 "source": self.source, "seen": time.time() - self.display.tv_seen if self.display.tv_seen else None,
                 "up": self.display.tv_up, "remote": bool(self.speaker)}
