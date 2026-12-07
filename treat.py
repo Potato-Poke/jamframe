@@ -221,6 +221,8 @@ def treat(cover, look=None, caption=None, link=None):
         draw, top = ImageDraw.Draw(canvas, "RGBA"), y + edge + H / 100 * look["scale"] * 2.2
         lines = [(words.get("title", ""), _font(round(unit * 2.3)), 200),
                  (" \u2014 ".join(w for w in (words.get("artist"), words.get("album")) if w), _font(round(unit * 1.6), italic=True), 160)]
+        if look.get("line"):         # today's news from the dashboard (no clock: a still cannot tick)
+            lines.append((" \u00b7 ".join(look["line"]), _font(round(unit * 1.3), italic=True), 130))
         placed = []
         for text, font, alpha in lines:
             text = _line(draw, text, font, edge)

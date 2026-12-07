@@ -154,6 +154,19 @@
       <p class="note">Shown with the clock, and in a corner of a kept cover. From open-meteo.com, which is sent the place name.</p>
     </section>
     <section>
+      <h2>Around the house</h2>
+      <div class="row"><span class="name">Dashboard</span><input type="text" id="in-dash" maxlength="200" placeholder="Family dashboard address, e.g. http://127.0.0.1:4000"></div>
+      <p class="note">Where the family dashboard runs. Empty means off: nothing below shows, and nothing is fetched.</p>
+      <div class="row"><span class="name">Info line</span><div class="chips" id="in-line"></div></div>
+      <p class="note">Under the song: the time, and up to two things worth knowing (a warning, the next event, trash night, a countdown, rain). A Frame's picture gets the same line, without the time.</p>
+      <div class="row"><span class="name">Alerts</span><div class="chips" id="in-alerts"></div></div>
+      <p class="note">A card in the top left corner, for 20 seconds, the first time a severe weather warning or an urgent note (one starting with “!”) appears.</p>
+      <div class="row"><span class="name">Song progress</span><div class="chips" id="in-progress"></div></div>
+      <p class="note">A thin line under the caption showing how far through the song it is.</p>
+      <div class="row"><span class="name">Also playing in</span><div class="chips" id="in-rooms"></div></div>
+      <p class="note">Adds “Also in Kitchen” under the song when another room plays the same one.</p>
+    </section>
+    <section>
       <h2>Never show</h2>
       <div class="row"><div class="chips" id="ignore"></div></div>
       <p class="note">Sound from these sources never takes a screen. The TV's own sound never does.</p>
@@ -219,7 +232,7 @@ const SPEC = () => [
     { k: 'wake', name: 'Wake the TV', chips: ONOFF,
       note: 'Samsung Frame only. When music starts and the TV is asleep, switch it on to its art. A TV that is on and showing something else is never touched. Afterwards it is left on its art; its own motion sensor and sleep timer turn it off again.' },
     { k: 'take', name: 'Switch to art', chips: ONOFF,
-      note: 'Samsung Frame only. When music starts and the TV is on something else, such as the Apple TV, switch it to its art. Only while the room's Apple TV is idle (its home screen or screensaver): one playing or paused, such as sports with music on the speakers, is left alone. Once per run of music: if someone switches back, it is left alone until the music stops.' },
+      note: 'Samsung Frame only. When music starts and the TV is on something else, such as the Apple TV, switch it to its art. Only while the room\'s Apple TV is idle (its home screen or screensaver): one playing or paused, such as sports with music on the speakers, is left alone. Once per run of music: if someone switches back, it is left alone until the music stops.' },
     { k: 'same_size', name: 'Same real size', chips: ONOFF,
       note: 'Off: the cover takes the same share of every screen, so it is bigger on a bigger TV. On: the cover, caption, clock and lyrics are the same size in inches on every TV, as they would be on a 75-inch one. A smaller share of an 85-inch, a larger share of a 65-inch.' },
   ]],
@@ -234,8 +247,8 @@ const SPEC = () => [
   ]],
   ['When the music stops', [
     { k: 'grace', name: 'Wait', range: [0, 600, 15], fmt: v => v < 60 ? v + ' s' : (v / 60) + ' min' },
-    { k: 'idle', name: 'Then show', chips: [['black', 'Black'], ['last', 'The last cover'], ['clock', 'A clock']],
-      note: 'The last cover keeps the time in a corner. Both show the weather when it is on (set up under All rooms).' },
+    { k: 'idle', name: 'Then show', chips: [['black', 'Black'], ['last', 'The last cover'], ['clock', 'A clock'], ['glance', 'Glance']],
+      note: 'The last cover keeps the time in a corner. The clock and Glance show the weather when it is on (set up under All rooms). Glance adds the day’s events, trash, countdown and note from the family dashboard (under All rooms).' },
     { k: 'wall', name: 'Then a wall', chips: [[0, 'Off'], [1, '1 min'], [2, '2 min'], [5, '5 min'], [10, '10 min']],
       note: 'After the music: a wall of the covers played, for this long, before the screen goes to the choice above. Needs at least two covers.' },
     { k: 'clock', name: 'Clock face', chips: [['classic', 'Classic'], ['modern', 'Modern'], ['analog', 'Analog'], ['words', 'In words']] },
@@ -407,6 +420,8 @@ async function save(kept) {
   const picked = id => $(id).querySelector('input:checked').value;
   conf.spotify = { client_id: $('sp-id').value.trim() };
   conf.by_ear = $('c4-ear').value.split(',').map(x => x.trim()).filter(Boolean);
+  conf.info = { dashboard: $('in-dash').value.trim(), line: picked('in-line') === 'on', alerts: picked('in-alerts') === 'on',
+                progress: picked('in-progress') === 'on', rooms: picked('in-rooms') === 'on' };
   conf.weather = { on: picked('wx-on') === 'on', place: $('wx-place').value.trim(), unit: picked('wx-unit') };
   const { transitions, speakers, pin_set, ...body } = conf;
   status.className = ''; status.textContent = 'Saving…';
@@ -503,6 +518,8 @@ async function watch() {
     $(id).append(el('label', {}, el('input', { type: 'radio', name: id, value: v, checked: v === value, onchange: () => save(true) }), el('span', { textContent: text }))); };
   pick('wx-on', [['on', 'On'], ['off', 'Off']], conf.weather.on ? 'on' : 'off');
   pick('wx-unit', [['F', '°F'], ['C', '°C']], conf.weather.unit);
+  for (const k of ['line', 'alerts', 'progress', 'rooms']) pick('in-' + k, [['on', 'On'], ['off', 'Off']], conf.info[k] ? 'on' : 'off');
+  $('in-dash').value = conf.info.dashboard; $('in-dash').onchange = () => save(true);
   $('wx-place').value = conf.weather.place; $('wx-place').onchange = () => save(true);
   $('sp-id').value = conf.spotify.client_id; $('sp-id').onchange = () => save(true);
   $('sp-connect').onclick = () => { location.href = `http://127.0.0.1:${location.port}/spotify/login`; };   // Spotify only sends people back to this exact address

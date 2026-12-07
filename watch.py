@@ -95,6 +95,8 @@ class Watcher:
         look, info, made = look or self.look or {}, info or self.info, {}
         for k in ("style", "mute", "mat", "cover", "grain", "scale", "caption", "align", "fields", "size"):
             made[k] = look.get(k)
+        if look.get("line"):                         # today's news from the dashboard, under the caption
+            made["line"] = look["line"]
         if look.get("caption") and info:             # a captioned still is the song's, not just the album's
             made["words"] = {k: info.get(k, "") for k in ("title", "artist", "album") if k in (look.get("fields") or [])}
         if look.get("qr") and info and info.get("title"):     # only what is already known: see link()
@@ -920,9 +922,10 @@ class Room:
         self.source = None
         return None
 
-    def tick(self, conf, spot=None, control4=None, find=None, homepods=None):
+    def tick(self, conf, spot=None, control4=None, find=None, homepods=None, line=None):
         """conf: all settings. spot: what the linked Spotify account is playing (spotify.Spotify.now), if anything.
-        control4: the linked control4.Control4, if any. find, homepods: see listen()."""
+        control4: the linked control4.Control4, if any. find, homepods: see listen().
+        line: today.Today.now()'s line items, drawn on a Frame's still when settings' info.line is on."""
         mine = room_settings(conf, self.name)
         if self.watcher and not self.clean:
             try:
@@ -979,6 +982,8 @@ class Room:
             seen = look(mine)
             if seen["style"] == "auto":      # the still is made in the style picked for this cover
                 seen["style"] = self.display.auto or "print"
+            if mine["info"]["line"] and line:
+                seen["line"] = line
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
             if control4 and self.c4 is not None:     # Control4 knows: only music selected frees the TV
@@ -1025,14 +1030,22 @@ if __name__ == "__main__":
             room.watcher.restore()
 
     weather = {}     # read by the pages; refreshed in the loop below so a slow answer never holds a page up
+    today = {}       # the family dashboard: {"it": today.Today, "at": when it was last asked}, refreshed in a thread
+    def dash():
+        try:
+            return today["it"].now() if today.get("it") else None
+        except Exception:        # odd data from the dashboard: no news, not a stopped loop
+            return None
+
     from control4 import Control4
+    from today import Today
     from spotify import Spotify
     from homepod import HomePods
     spot, c4, pods = Spotify(), Control4(), HomePods()
     c4_rooms = set()
     names = type("Names", (), {"__iter__": lambda self: iter(set(speakers) | c4_rooms | pods.rooms())})()     # offered on the settings page
     server = serve(displays, speakers=names, status=lambda: {name: r.status() for name, r in list(rooms.items())},
-          weather=lambda: weather.get("now"), spotify=spot, control4=c4, remote=lambda name, action: control(rooms, name, action))
+          weather=lambda: weather.get("now"), today=dash, spotify=spot, control4=c4, remote=lambda name, action: control(rooms, name, action))
     import homekit
     server.homekit = homekit.start(server.ring)     # "Doorbell ring" in Apple Home, for an Eve rule
     advertise(PORT)
@@ -1045,6 +1058,12 @@ if __name__ == "__main__":
         while True:
             conf = settings()        # re-read every round: the settings page changes it
             weather["now"] = find_weather(conf["weather"])
+            address = conf["info"]["dashboard"]
+            if address.rstrip("/") != (today["it"].base if today.get("it") else "").rstrip("/"):
+                today.update(it=Today(address) if address else None, at=0)
+            if today.get("it") and time.time() - today["at"] > 60:
+                today["at"] = time.time()
+                threading.Thread(target=today["it"].refresh, daemon=True).start()
             if c4.connected:
                 c4.poll()
             client = conf["spotify"]["client_id"]
@@ -1080,7 +1099,8 @@ if __name__ == "__main__":
                     r.speaker = speakers[r.name]
                     print("found speaker:", r.name, flush=True)
                 try:
-                    r.tick(conf, spot.now, c4, lambda name: (speakers.get(name), c4.find(name)), pods)
+                    r.tick(conf, spot.now, c4, lambda name: (speakers.get(name), c4.find(name)), pods,
+                           (dash() or {}).get("line"))
                     r.error = None
                 except (OSError, soco.exceptions.SoCoException) as e:
                     if str(e) != r.error:    # TV asleep, speaker rebooting, Wi-Fi blip: say it once, keep trying

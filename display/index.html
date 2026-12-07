@@ -19,6 +19,9 @@
   #title { font-size: 2.3em; }
   #by { font-size: 1.6em; margin-top: 0.4em; font-style: italic; opacity: 0.8; }
   #src { font-size: 1.25em; margin-top: 0.55em; opacity: 0.6; letter-spacing: 0.04em; }
+  #info { font-size: 1.1em; margin-top: 0.6em; opacity: 0; transition: opacity 2s; letter-spacing: 0.03em; }
+  #prog { height: calc(0.25 * var(--u)); margin-top: 0.9em; background: rgba(128, 128, 128, 0.25); opacity: 0; transition: opacity 2s; }
+  #prog i { display: block; height: 100%; width: 0; background: currentColor; }
   /* On radio: the station, in the other bottom corner. */
   #station { position: fixed; bottom: calc(4.5 * var(--u)); left: calc(5.5 * var(--u)); max-width: 34vw; display: flex; align-items: center;
              gap: calc(1.4 * var(--u)); opacity: 0; transition: opacity 2s, color 2s; font: calc(1.9 * var(--u)) "Iowan Old Style", Palatino, Georgia, serif; }
@@ -61,6 +64,20 @@
   #clock.analog .time { width: calc(46 * var(--u)); height: calc(46 * var(--u)); }
   svg.sky { width: 1.25em; height: 1.25em; vertical-align: -0.28em; margin-right: 0.35em; fill: none; stroke: currentColor;
             stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  /* With no music, "glance": the clock and what the family dashboard says about the day. */
+  #glance { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+            opacity: 0; transition: opacity 2s, color 2s; font-family: "Iowan Old Style", Palatino, Georgia, serif; }
+  #glance .time { font-size: calc(16 * var(--u)); line-height: 1; }
+  #glance .date { font-size: calc(3 * var(--u)); margin-top: calc(2 * var(--u)); opacity: 0.75; }
+  #glance .wx { font-size: calc(2.6 * var(--u)); margin-top: calc(1.6 * var(--u)); opacity: 0.75; }
+  #glance .list { margin-top: calc(4 * var(--u)); font-size: calc(2.6 * var(--u)); line-height: 1.5; max-width: 80vw; }
+  #glance .list div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #glance .list b { font-weight: normal; opacity: 0.6; margin-right: 0.6em; }
+  /* A news card in the top left corner, from the dashboard. */
+  #alert { position: fixed; top: calc(4.5 * var(--u)); left: calc(5.5 * var(--u)); max-width: 40vw; padding: calc(1.6 * var(--u)) calc(2.2 * var(--u));
+           border-radius: calc(0.8 * var(--u)); box-shadow: 0 calc(0.4 * var(--u)) calc(2.4 * var(--u)) rgba(0, 0, 0, 0.3); opacity: 0;
+           transition: opacity 2s; font: calc(2.4 * var(--u)) / 1.35 "Iowan Old Style", Palatino, Georgia, serif; pointer-events: none; }
+  #alert div + div { margin-top: 0.6em; }
   /* The time and weather in a corner, while a cover is kept up after the music. */
   #corner { position: fixed; top: calc(4.5 * var(--u)); right: calc(5.5 * var(--u)); text-align: right; opacity: 0; transition: opacity 2s, color 2s;
             font-family: "Iowan Old Style", Palatino, Georgia, serif; }
@@ -75,16 +92,18 @@
   #qr img { display: block; width: 7vmin; height: 7vmin; }
   /* Night: the words and corners shrink to 0.8 (--n); the caption takes it in --f's place, the rest through their unit. */
   body.night { --n: 0.8; }
-  #lyr, #corner, #next, #station { --u: calc(min(1vh, 1.351vw) * var(--k, 1) * var(--n, 1)); }
+  #lyr, #corner, #next, #station, #glance, #alert { --u: calc(min(1vh, 1.351vw) * var(--k, 1) * var(--n, 1)); }
 </style>
 <canvas id="c"></canvas>
 <canvas id="w"></canvas>
-<div id="cap"><div id="title"></div><div id="by"></div><div id="src"></div></div>
+<div id="cap"><div id="title"></div><div id="by"></div><div id="src"></div><div id="info"></div><div id="prog"><i></i></div></div>
 <div id="next"><small>Up next</small><div></div></div>
 <div id="qr"><img alt=""></div>
 <div id="station"><img alt="" hidden><span></span></div>
 <div id="lyr"></div>
 <div id="clock"><div class="time"></div><div class="date"></div><div class="wx"></div></div>
+<div id="glance"><div class="time"></div><div class="date"></div><div class="wx"></div><div class="list"></div></div>
+<div id="alert"></div>
 <div id="corner"><div class="time"></div><div class="wx"></div></div>
 <script>
 // The now-playing cover of one room (?room=<Sonos room>) as a matted print. Polls ./state and animates
@@ -92,12 +111,14 @@
 // How it looks comes with the state too ("look", set on the settings page) and applies as it changes.
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 const cap = document.getElementById('cap'), clock = document.getElementById('clock'), lyr = document.getElementById('lyr');
+const glance = document.getElementById('glance'), alertEl = document.getElementById('alert');
 const corner = document.getElementById('corner'), next = document.getElementById('next'), stationEl = document.getElementById('station');
 const qrEl = document.getElementById('qr'), qrImg = qrEl.firstChild;
 const MATS = { paper: [232, 226, 215], white: [240, 239, 235], charcoal: [46, 44, 41] }, SHADE = [60, 54, 46];
 const SIZES = { small: 0.8, medium: 1, large: 1.3 };
 let look = { caption: true, align: 'center', fields: ['title', 'artist', 'album'], size: 'medium', mute: 0.5,
-             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', qr: true, scale: 1, night: false };
+             style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', qr: true, scale: 1, night: false,
+             info: { line: true, alerts: true, progress: true, rooms: true } };
 let W, H, U, S, X, Y;       // canvas size, the unit sizes are worked out from (see --u), cover edge and position
 let ox = 0, oy = 0;         // burn-in shift, as a share of screen height
 
@@ -372,7 +393,7 @@ function drawWall(c, now) {
 }
 
 // The screen with no music: black, or an empty mat for the clock to sit on.
-const idleColor = () => look.idle === 'clock' ? paper() : [0, 0, 0];
+const idleColor = () => look.idle === 'clock' || look.idle === 'glance' ? paper() : [0, 0, 0];
 function blank() { g.fillStyle = rgb(idleColor()); g.fillRect(0, 0, W, H); }
 
 // Ink bleed: a field of noise plus distance from a random origin; the new cover shows where the
@@ -464,7 +485,7 @@ let played, stale = false;   // last "play it now" seen; look changed while a tr
 // What is up now, drawn still. Text takes a colour that reads on the mat behind it.
 function still() {
   frame(null, shown, 'fade', 1);
-  cap.style.color = clock.style.color = lyr.style.color = corner.style.color = next.style.color = stationEl.style.color = ink(shown ? shown.mat : idleColor());
+  cap.style.color = clock.style.color = glance.style.color = lyr.style.color = corner.style.color = next.style.color = stationEl.style.color = ink(shown ? shown.mat : idleColor());
   const halo = rgb(shown ? shown.mat : idleColor());                 // keeps waves from running through the caption
   cap.style.textShadow = look.waves === 'off' && !STYLES[look.style] ? '' : `0 0 calc(0.6 * var(--u)) ${halo}, 0 0 calc(1.2 * var(--u)) ${halo}, 0 0 calc(2 * var(--u)) ${halo}`;
   cap.classList.toggle('plate', look.style === 'pop');
@@ -519,9 +540,53 @@ function tick() {
   clock.querySelector('.date').textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   weatherInto(clock.querySelector('.wx'), true);
   clock.style.opacity = !shown && !busy && look.idle === 'clock' ? 1 : 0;
+  const g2 = (wanted.today || {}).glance || {}, list = glance.querySelector('.list');
+  glance.querySelector('.time').textContent = time;
+  glance.querySelector('.date').textContent = clock.querySelector('.date').textContent;
+  const gw = g2.weather;      // the dashboard's weather first, so the kitchen tablet and the TV agree
+  if (gw) glance.querySelector('.wx').textContent = `${gw.temp}\u00b0 ${gw.conditions} \u00b7 ${gw.high}\u00b0/${gw.low}\u00b0`;
+  else weatherInto(glance.querySelector('.wx'), true);
+  list.replaceChildren();
+  for (const e of g2.events || []) {
+    const row = document.createElement('div'), when = document.createElement('b');
+    when.textContent = e.day + (e.time ? ' ' + e.time : '');
+    row.append(when, e.title);
+    list.append(row);
+  }
+  for (const t of [g2.trash, g2.countdown, g2.note]) if (t) { const row = document.createElement('div'); row.textContent = t; list.append(row); }
+  glance.style.opacity = !shown && !busy && look.idle === 'glance' ? 1 : 0;
   corner.querySelector('.time').textContent = time;
   weatherInto(corner.querySelector('.wx'), false);
   corner.style.opacity = shown && !shown.wall && !busy && !wanted.art && look.idle === 'last' ? 1 : 0;
+  infoTick(time);
+}
+
+// Under the caption: the time and the dashboard's news, and how far through the song we are.
+function infoTick(time) {
+  time = time || new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const on = shown && wanted.art, items = ((wanted.today || {}).line || []);
+  const el = document.getElementById('info'), prog = document.getElementById('prog');
+  el.textContent = [time, ...items].join(' \u00b7 ');
+  el.style.opacity = on && look.info.line ? 0.7 : 0;
+  const fraction = wanted.duration && basePos !== null ? Math.max(0, Math.min(1, at() / wanted.duration)) : null;
+  prog.style.opacity = on && look.info.progress && fraction !== null ? 1 : 0;
+  if (fraction !== null) prog.firstChild.style.width = (fraction * 100) + '%';
+}
+
+// News cards: each alert is shown once, for 20 seconds, however many pages or reloads.
+const seenAlerts = new Set(JSON.parse(localStorage.getItem('jamframe.alerts') || '[]')), cards = [];
+let cardTimer = 0;
+function alertTick() {
+  const fresh = look.info.alerts ? ((wanted.today || {}).alerts || []).filter(a => !seenAlerts.has(a.id)) : [];
+  if (!fresh.length) return;
+  for (const a of fresh) { seenAlerts.add(a.id); cards.push(a.text); }
+  try { localStorage.setItem('jamframe.alerts', JSON.stringify([...seenAlerts].slice(-50))); } catch (e) {}
+  const m = shown ? shown.mat : paper();
+  alertEl.style.background = rgb(m); alertEl.style.color = ink(m);
+  alertEl.replaceChildren(...cards.map(t => { const d = document.createElement('div'); d.textContent = t; return d; }));
+  alertEl.style.opacity = 1;
+  clearTimeout(cardTimer);
+  cardTimer = setTimeout(() => { alertEl.style.opacity = 0; cards.length = 0; }, 20000);
 }
 
 // The caption fades out, changes, and fades back in. Hidden while a cover is animating.
@@ -529,7 +594,7 @@ let capKey = '';
 function label(w) {
   const has = f => look.fields.includes(f) && w[f];
   const title = (has('title') || '') + (has('title') && has('liked') ? '  \u2665' : '');
-  const by = [has('artist'), has('album')].filter(Boolean).join(' \u2014 '), src = has('source') ? 'From ' + w.source : '';
+  const by = [has('artist'), has('album')].filter(Boolean).join(' \u2014 '), src = [has('source') ? 'From ' + w.source : '', look.info.rooms && w.also && w.also.length ? 'Also in ' + w.also.join(', ') : ''].filter(Boolean).join('  \u00b7  ');
   const key = w.art && look.caption ? title + '\n' + by + '\n' + src : '';
   if (key === capKey && (!key.trim() || cap.style.opacity === '1')) return;
   capKey = key; cap.style.opacity = 0;
@@ -598,6 +663,8 @@ function qrTick() {
 // The next song: always, or only as this one ends.
 function nextTick() {
   qrTick();
+  infoTick();
+  alertTick();
   const n = wanted.next, near = wanted.duration && basePos !== null && wanted.duration - at() < 20;
   next.lastChild.textContent = n ? [n.title, n.artist].filter(Boolean).join(' \u2014 ') : '';
   const st = wanted.station, img = stationEl.firstChild, logo = st && look.station === 'logo' && st.logo;

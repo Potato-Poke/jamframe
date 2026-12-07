@@ -66,7 +66,7 @@ LOOK = {                    # every one of these can be overridden per room
     "qr": True,             # a small QR code in a corner while music plays: it opens the song on a phone
     "shift": False,         # move the picture a few pixels now and then (burn-in)
     "grace": 60,            # seconds of silence before a screen is given back
-    "idle": "black",        # with no music: "black", "last" (keep the cover up) or "clock"
+    "idle": "black",        # with no music: "black", "last" (keep the cover up), "clock" or "glance" (the clock and the day's news)
     "clock": "classic",     # the clock's face: one of CLOCKS
     "quiet": {"on": False, "from": "22:00", "to": "07:00"},   # never show anything in these hours
     "lyrics": "off",        # how the song's words are shown: one of LYRICS
@@ -74,6 +74,8 @@ LOOK = {                    # every one of these can be overridden per room
     "wave_level": 0.6,      # how strong they are, 0.1 - 1
     "wave_color": "edges",  # "edges": each wave takes the colours along the cover's sides; "ink": one colour
     "wall": 2,              # minutes after the music stops to show a wall of the covers played; 0 = off
+    "info": {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True},
+                            # the family dashboard's address ("" = none) and what the TV shows from it and about the song
 }
 DEFAULTS = {
     **LOOK,
@@ -91,7 +93,7 @@ DEFAULTS = {
                                                           # the rooms whose TV shows it, and how long it stays
 }
 REFERENCE = 75      # inches: the TV size the look settings are judged on when "same_size" is on
-PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "qr", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "wall", "upnext", "station"]   # what a TV page needs
+PAGE = ["caption", "align", "fields", "size", "style", "mute", "mat", "cover", "grain", "shift", "qr", "idle", "lyrics", "clock", "waves", "wave_level", "wave_color", "wall", "upnext", "station", "info"]   # what a TV page needs
 
 number = lambda v, lo, hi: type(v) in (int, float) and lo <= v <= hi
 clock = lambda v: isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)
@@ -121,7 +123,7 @@ VALID = {
     "shift": lambda v: isinstance(v, bool),
     "qr": lambda v: isinstance(v, bool),
     "grace": lambda v: number(v, 0, 3600),
-    "idle": lambda v: v in ("black", "last", "clock"),
+    "idle": lambda v: v in ("black", "last", "clock", "glance"),
     "clock": lambda v: v in CLOCKS,
     "weather": lambda v: (isinstance(v, dict) and set(v) == {"on", "place", "unit"} and isinstance(v["on"], bool)
                           and isinstance(v["place"], str) and len(v["place"]) <= 80 and v["unit"] in ("F", "C")),
@@ -131,6 +133,9 @@ VALID = {
     "wave_level": lambda v: number(v, 0.1, 1),
     "wave_color": lambda v: v in ("edges", "ink"),
     "wall": lambda v: number(v, 0, 30),
+    "info": lambda v: (isinstance(v, dict) and set(v) == {"dashboard", "line", "alerts", "progress", "rooms"}
+                       and isinstance(v["dashboard"], str) and len(v["dashboard"]) <= 200 and re.fullmatch(r"(https?://\S+)?", v["dashboard"])
+                       and all(isinstance(v[k], bool) for k in ("line", "alerts", "progress", "rooms"))),
     "rooms": lambda v: isinstance(v, dict) and all(
         isinstance(name, str) and 0 < len(name) <= 64
         and (tv is None or isinstance(tv, str) and re.fullmatch(r"(samsung:)?[A-Za-z0-9.-]{1,253}(:\d{1,5})?", tv))
@@ -317,11 +322,12 @@ class Display:
                 **{k: self.extra.get(k) if self.url else None for k in ("next", "liked", "source", "station")}}
 
 
-def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=None, spotify=None, control4=None, remote=None):
+def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=None, today=None, spotify=None, control4=None, remote=None):
     """displays: room name -> Display. With no ?room= the first room answers.
     speakers: names of the Sonos rooms found, offered on the settings page.
     status: () -> what each room is doing, for the settings page.
     weather: () -> the weather now, or None; see watch.find_weather.
+    today: () -> the family dashboard's news (today.Today.now), or None.
     spotify: a spotify.Spotify, for signing in and the controls on the settings page.
     control4: a control4.Control4, for signing in from the settings page.
     remote: (room, action) -> None, for the phone's buttons; action is "play", "pause", "next" or "previous".
@@ -412,8 +418,12 @@ def serve(displays, port=PORT, speakers=(), path=SETTINGS, status=None, weather=
                 seen = look(room_settings(conf, room))
                 if seen["style"] == "auto":     # the page only ever gets a real style
                     seen["style"] = d.auto if d and d.url and d.auto else "print"
+                rooms = status() if status and d and d.url else {}
+                key = lambda o: o and (o.get("title"), o.get("artist"))
+                mine = key(rooms.get(room, {}).get("playing"))
+                also = [n for n, o in rooms.items() if n != room and mine and key(o["playing"]) == mine]
                 body, kind = as_json({**(d.page_state() if d else {"art": None, "show": False, "wall": None}), "look": seen,
-                                      "weather": weather() if weather else None})
+                                      "weather": weather() if weather else None, "today": today() if today else None, "also": also})
             elif url.path == "/spotify/status":
                 body, kind = as_json(dict(spotify.status() if spotify else {"connected": False}, configured=bool(client), redirect=back))
             elif url.path == "/control4/status":

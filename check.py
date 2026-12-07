@@ -946,3 +946,64 @@ c4w.rooms = {10: {"name": "Living Room", "POWER_STATE": 1, "CURRENT_SELECTED_DEV
 c4w.video = {235: True, 100002: False}
 assert c4w.music_selected(10) is False and c4w.music_selected(64) is True and c4w.music_selected(11) is False
 print("control4 watching ok")
+
+# the family dashboard's news: Today boils cached answers down for the TVs (no network here)
+from datetime import datetime as _dt, timedelta as _td
+import today as _today
+import display as _display
+_ms = lambda d: _dt.timestamp(d) * 1000
+_mon = _dt(2026, 12, 7, 17, 0)                       # a Monday at five
+_tue = (_mon + _td(days=1)).date()
+_par = "odd" if _tue.isocalendar()[1] % 2 == 1 else "even"
+_day = lambda d, *events: {"date": str(d.date()), "isToday": False, "events": list(events)}
+_ev = lambda title, at, all_day=False: {"title": title, "time": None, "allDay": all_day, "startMs": _ms(at)}
+td = _today.Today("http://127.0.0.1:4000")
+assert td.now(_mon) == {"line": [], "glance": {"events": [], "trash": None, "countdown": None, "note": None, "weather": None}, "alerts": []}
+td.data["trash"] = {"schedules": [{"label": "Trash", "weekday": 2, "parity": "every", "kind": "trash"},
+                                  {"label": "recycling", "weekday": 2, "parity": _par, "kind": "recycling"},
+                                  {"label": "Yard", "weekday": 2, "parity": "odd" if _par == "even" else "even", "kind": "yard"}]}
+assert td.now(_mon)["line"] == ["Trash & recycling tonight"], td.now(_mon)["line"]        # the other parity's yard pickup is not due
+assert td.now(_mon.replace(hour=15))["line"] == [] and td.now(_mon.replace(hour=15))["glance"]["trash"] == "Trash & recycling tomorrow"
+assert td.now(_dt(2026, 12, 8, 8, 0))["line"] == ["Trash & recycling out this morning"]
+assert td.now(_dt(2026, 12, 8, 11, 0))["line"] == [] and td.now(_dt(2026, 12, 4, 9, 0))["glance"]["trash"] == "Trash & recycling Tuesday"
+td.data["calendar"] = {"connected": True, "days": [
+    _day(_mon, _ev("Soccer practice", _mon.replace(hour=18)), _ev("Earlier", _mon.replace(hour=12)), _ev("Birthday", _mon, True), _ev("Late", _mon.replace(hour=22))),
+    _day(_mon + _td(days=1), _ev("Dentist", _mon.replace(day=8, hour=9, minute=15)))]}
+now = td.now(_mon)
+assert now["line"][0] == "Soccer practice at 6 pm", now["line"]
+assert [(e["day"], e["time"], e["title"]) for e in now["glance"]["events"]] == [
+    ("Today", "6 pm", "Soccer practice"), ("Today", None, "Birthday"), ("Today", "10 pm", "Late"), ("Tomorrow", "9:15 am", "Dentist")]
+assert td.now(_mon.replace(hour=15))["line"] == ["Soccer practice at 6 pm"] and td.now(_mon.replace(hour=14, minute=59))["line"] == []
+assert td.now(_mon.replace(hour=14, minute=0))["line"] == [], "more than three hours ahead"
+td.data["countdowns"] = {"countdowns": [{"label": "Christmas", "date": "2026-12-08"}, {"label": "Trip", "date": "2026-12-25"}, {"label": "Old", "date": "2026-12-01"}]}
+assert td.now(_mon.replace(hour=14))["line"] == ["Christmas tomorrow"] and td.now(_mon.replace(hour=14))["glance"]["countdown"] == "Christmas tomorrow"
+assert td.now(_dt(2026, 12, 8, 14))["line"][0] == "Christmas today" and td.now(_dt(2026, 12, 2, 14))["glance"]["countdown"] == "Christmas in 6 days"
+td.data["weather"] = {"current": {"temperature": 28, "conditions": "Partly sunny", "icon": "partly"},
+                      "days": [{"date": "2026-12-07", "label": "Mon", "high": 42, "low": 28, "conditions": "Chance Rain And Snow Showers", "icon": "rain", "precipChance": 60},
+                               {"date": "2026-12-08", "label": "Tue", "high": 40, "low": 30, "conditions": "Snow", "icon": "snow", "precipChance": 70}],
+                      "alerts": [{"id": "w1", "event": "Winter Storm Warning", "severity": "Severe", "headline": "Winter Storm Warning until noon", "expires": None},
+                                 {"id": "w2", "event": "Wind Advisory", "severity": "Minor", "headline": "Breezy", "expires": None}]}
+now = td.now(_mon.replace(hour=14))
+assert now["line"] == ["Winter Storm Warning", "Christmas tomorrow"], now["line"]            # a severe alert first; capped at two
+assert now["alerts"] == [{"id": "w1", "text": "Winter Storm Warning until noon"}], now["alerts"]
+assert now["glance"]["weather"] == {"temp": 28, "conditions": "Partly sunny", "icon": "partly", "high": 42, "low": 28}
+td.data["weather"]["alerts"] = []
+td.data["countdowns"] = {"countdowns": []}
+assert td.now(_mon.replace(hour=14))["line"] == ["Chance rain and snow showers today"], td.now(_mon.replace(hour=14))["line"]
+td.data["trash"], td.data["calendar"] = {"schedules": []}, {"days": []}
+assert td.now(_mon.replace(hour=19))["line"] == ["Snow tomorrow"], td.now(_mon.replace(hour=19))["line"]
+td.data["weather"]["days"][0]["precipChance"] = 10
+assert td.now(_mon.replace(hour=14))["line"] == []
+td.data["notes"] = {"notes": [{"text": "!Dentist at 4 tomorrow", "author": None, "createdAt": 111}, {"text": "Milk", "author": "Sam", "createdAt": 99}]}
+now = td.now(_mon.replace(hour=14))
+assert now["line"] == ["Dentist at 4 tomorrow"] and now["glance"]["note"] == "Dentist at 4 tomorrow"
+assert now["alerts"] == [{"id": "note-111", "text": "Dentist at 4 tomorrow"}], now["alerts"]
+assert _today.Today("http://127.0.0.1:1").refresh() is None                          # nothing answering: no raise
+info = {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True}
+assert _display.VALID["info"](_display.DEFAULTS["info"]) and _display.VALID["info"]({**info, "dashboard": "http://127.0.0.1:4000"})
+assert not _display.VALID["info"]({**info, "dashboard": "ftp://x"}) and not _display.VALID["info"]({**info, "dashboard": "http://x" + "a" * 200})
+assert not _display.VALID["info"]({**info, "line": "yes"}) and _display.VALID["idle"]("glance")
+assert "info" in _display.PAGE and _display.look(_display.settings("/nonexistent"))["info"] == info
+fl = watch.Watcher(None); fl.look = {"caption": True, "line": ["Trash tonight"]}
+assert fl.style()["line"] == ["Trash tonight"] and "line" not in watch.Watcher(None).style()
+print("today ok")
