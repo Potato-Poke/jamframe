@@ -118,7 +118,7 @@ const MATS = { paper: [232, 226, 215], white: [240, 239, 235], charcoal: [46, 44
 const SIZES = { small: 0.8, medium: 1, large: 1.3 };
 let look = { caption: true, align: 'center', fields: ['title', 'artist', 'album'], size: 'medium', mute: 0.5,
              style: 'print', mat: 'paper', cover: 0.62, grain: true, shift: false, idle: 'black', brightness: 1, lyrics: 'off', clock: 'classic', waves: 'off', wave_level: 0.6, wave_color: 'edges', upnext: 'off', station: 'logo', qr: true, scale: 1, night: false,
-             info: { line: true, alerts: true, progress: true, rooms: true } };
+             info: { line: true, alerts: true, progress: true, rooms: true, teams: [] } };
 let W, H, U, S, X, Y;       // canvas size, the unit sizes are worked out from (see --u), cover edge and position
 let ox = 0, oy = 0;         // burn-in shift, as a share of screen height
 
@@ -553,7 +553,7 @@ function tick() {
     row.append(when, e.title);
     list.append(row);
   }
-  for (const t of [g2.trash, g2.countdown, g2.note]) if (t) { const row = document.createElement('div'); row.textContent = t; list.append(row); }
+  for (const t of [...(g2.games || []), g2.trash, g2.countdown, g2.note]) if (t) { const row = document.createElement('div'); row.textContent = t; list.append(row); }
   glance.style.opacity = !shown && !busy && look.idle === 'glance' ? 1 : 0;
   corner.querySelector('.time').textContent = time;
   weatherInto(corner.querySelector('.wx'), false);

@@ -74,8 +74,8 @@ LOOK = {                    # every one of these can be overridden per room
     "wave_level": 0.6,      # how strong they are, 0.1 - 1
     "wave_color": "edges",  # "edges": each wave takes the colours along the cover's sides; "ink": one colour
     "wall": 2,              # minutes after the music stops to show a wall of the covers played; 0 = off
-    "info": {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True},
-                            # the family dashboard's address ("" = none) and what the TV shows from it and about the song
+    "info": {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True, "teams": []},
+                            # the family dashboard's address ("" = none), the ESPN teams followed ("football/nfl:9"), and what the TV shows from them and about the song
 }
 DEFAULTS = {
     **LOOK,
@@ -133,9 +133,11 @@ VALID = {
     "wave_level": lambda v: number(v, 0.1, 1),
     "wave_color": lambda v: v in ("edges", "ink"),
     "wall": lambda v: number(v, 0, 30),
-    "info": lambda v: (isinstance(v, dict) and set(v) == {"dashboard", "line", "alerts", "progress", "rooms"}
+    "info": lambda v: (isinstance(v, dict) and set(v) == {"dashboard", "line", "alerts", "progress", "rooms", "teams"}
                        and isinstance(v["dashboard"], str) and len(v["dashboard"]) <= 200 and re.fullmatch(r"(https?://\S+)?", v["dashboard"])
-                       and all(isinstance(v[k], bool) for k in ("line", "alerts", "progress", "rooms"))),
+                       and all(isinstance(v[k], bool) for k in ("line", "alerts", "progress", "rooms"))
+                       and isinstance(v["teams"], list) and len(v["teams"]) <= 20
+                       and all(isinstance(t, str) and re.fullmatch(r"(football|basketball|baseball|hockey|soccer)/[a-z0-9-]{2,40}:\d{1,6}", t) for t in v["teams"])),
     "rooms": lambda v: isinstance(v, dict) and all(
         isinstance(name, str) and 0 < len(name) <= 64
         and (tv is None or isinstance(tv, str) and re.fullmatch(r"(samsung:)?[A-Za-z0-9.-]{1,253}(:\d{1,5})?", tv))
@@ -164,7 +166,12 @@ def settings(path=SETTINGS):
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    return {**DEFAULTS, **(data if isinstance(data, dict) else {})}
+    data = {**DEFAULTS, **(data if isinstance(data, dict) else {})}
+    fill = lambda v: {**DEFAULTS["info"], **v} if isinstance(v, dict) else v      # an info saved before "teams" existed
+    data["info"] = fill(data["info"])
+    if isinstance(data.get("overrides"), dict):
+        data["overrides"] = {r: {**o, "info": fill(o["info"])} if isinstance(o, dict) and "info" in o else o for r, o in data["overrides"].items()}
+    return data
 
 
 def save(changes, path=SETTINGS):

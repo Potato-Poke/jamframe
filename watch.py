@@ -1058,9 +1058,9 @@ if __name__ == "__main__":
         while True:
             conf = settings()        # re-read every round: the settings page changes it
             weather["now"] = find_weather(conf["weather"])
-            address = conf["info"]["dashboard"]
-            if address.rstrip("/") != (today["it"].base if today.get("it") else "").rstrip("/"):
-                today.update(it=Today(address) if address else None, at=0)
+            address, teams = conf["info"]["dashboard"].rstrip("/"), conf["info"]["teams"]
+            if (address, teams) != ((today["it"].base, today["it"].scores.teams) if today.get("it") else ("", [])):
+                today.update(it=Today(address, teams) if address or teams else None, at=0)
             if today.get("it") and time.time() - today["at"] > 60:
                 today["at"] = time.time()
                 threading.Thread(target=today["it"].refresh, daemon=True).start()

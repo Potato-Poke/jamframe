@@ -958,7 +958,7 @@ _par = "odd" if _tue.isocalendar()[1] % 2 == 1 else "even"
 _day = lambda d, *events: {"date": str(d.date()), "isToday": False, "events": list(events)}
 _ev = lambda title, at, all_day=False: {"title": title, "time": None, "allDay": all_day, "startMs": _ms(at)}
 td = _today.Today("http://127.0.0.1:4000")
-assert td.now(_mon) == {"line": [], "glance": {"events": [], "trash": None, "countdown": None, "note": None, "weather": None}, "alerts": []}
+assert td.now(_mon) == {"line": [], "glance": {"events": [], "trash": None, "countdown": None, "note": None, "weather": None, "games": []}, "alerts": []}
 td.data["trash"] = {"schedules": [{"label": "Trash", "weekday": 2, "parity": "every", "kind": "trash"},
                                   {"label": "recycling", "weekday": 2, "parity": _par, "kind": "recycling"},
                                   {"label": "Yard", "weekday": 2, "parity": "odd" if _par == "even" else "even", "kind": "yard"}]}
@@ -999,11 +999,56 @@ now = td.now(_mon.replace(hour=14))
 assert now["line"] == ["Dentist at 4 tomorrow"] and now["glance"]["note"] == "Dentist at 4 tomorrow"
 assert now["alerts"] == [{"id": "note-111", "text": "Dentist at 4 tomorrow"}], now["alerts"]
 assert _today.Today("http://127.0.0.1:1").refresh() is None                          # nothing answering: no raise
-info = {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True}
+info = {"dashboard": "", "line": True, "alerts": True, "progress": True, "rooms": True, "teams": []}
 assert _display.VALID["info"](_display.DEFAULTS["info"]) and _display.VALID["info"]({**info, "dashboard": "http://127.0.0.1:4000"})
 assert not _display.VALID["info"]({**info, "dashboard": "ftp://x"}) and not _display.VALID["info"]({**info, "dashboard": "http://x" + "a" * 200})
 assert not _display.VALID["info"]({**info, "line": "yes"}) and _display.VALID["idle"]("glance")
+assert _display.VALID["info"]({**info, "teams": ["football/nfl:9"]}) and not _display.VALID["info"]({**info, "teams": ["x:9"]})
+assert not _display.VALID["info"]({**info, "teams": ["football/nfl:1234567"]}) and not _display.VALID["info"]({**info, "teams": ["hockey/nhl:9"] * 21})
+_old = os.path.join(tempfile.mkdtemp(), "settings.json")                # an install from before "teams" existed
+json.dump({"info": {k: v for k, v in info.items() if k != "teams"}, "overrides": {"Den": {"info": {k: v for k, v in info.items() if k != "teams"}}}}, open(_old, "w"))
+assert _display.settings(_old)["info"] == info and _display.room_settings(_display.settings(_old), "Den")["info"] == info
 assert "info" in _display.PAGE and _display.look(_display.settings("/nonexistent"))["info"] == info
 fl = watch.Watcher(None); fl.look = {"caption": True, "line": ["Trash tonight"]}
 assert fl.style()["line"] == ["Trash tonight"] and "line" not in watch.Watcher(None).style()
+# sports: fake ESPN answers, no network
+def _game(state, detail, us, them, start, home=True, winner=None):
+    mine = {"homeAway": "home" if home else "away", "winner": winner, "team": {"id": "9", "shortDisplayName": "Packers"}}
+    theirs = {"homeAway": "away" if home else "home", "team": {"id": "7", "shortDisplayName": "Saints"}}
+    if us is not None:
+        mine["score"], theirs["score"] = {"displayValue": us}, {"displayValue": them}
+    utc = start.astimezone(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    return {"team": {"nextEvent": [{"date": utc, "competitions": [{"status": {"type": {"state": state, "shortDetail": detail}},
+                                                                    "competitors": [mine, theirs]}]}]}}
+sc = _today.Today("", ["football/nfl:9"])
+_put = lambda *a, **k: sc.scores.take("football/nfl:9", _game(*a, **k), at=_mon)
+_put("in", "3rd 4:12", "21", "17", _mon - _td(hours=2))
+assert sc.now(_mon)["line"] == ["Packers 21\u201317 Saints \u00b7 3rd 4:12"] and sc.now(_mon)["glance"]["games"] == sc.now(_mon)["line"]
+sc.data["calendar"] = {"days": [{"date": "2026-12-07", "events": [_ev("Soccer practice", _mon + _td(hours=1))]}]}
+assert sc.now(_mon)["line"][1] == "Soccer practice at 6 pm"                                  # the game comes ahead of an event
+# a live score that went quiet is dropped:
+assert sc.now(_mon + _td(minutes=11))["glance"]["games"] == []
+sc.data = {}
+_put("post", "Final", "33", "20", _mon - _td(hours=5), home=False, winner=True)
+assert sc.now(_mon)["line"] == ["Packers won 33\u201320 at Saints"] and sc.now(_mon)["glance"]["games"] == sc.now(_mon)["line"]
+_put("post", "Final", "17", "24", _mon - _td(hours=3), home=True, winner=False)
+assert sc.now(_mon)["glance"]["games"] == ["Packers lost 17\u201324 vs Saints"] and sc.now(_mon)["line"] == ["Packers lost 17\u201324 vs Saints"]
+_put("post", "Final", "20", "20", _mon - _td(hours=3), home=True)
+assert sc.now(_mon)["line"] == ["Packers tied 20\u201320 vs Saints"]
+assert sc.now(_mon + _td(hours=4))["line"] == [] and sc.now(_mon + _td(hours=4))["glance"]["games"] != []   # 7 h on: glance only
+_put("post", "Final", "33", "20", _mon - _td(hours=13), winner=True)
+assert sc.now(_mon)["glance"]["games"] == [] and sc.now(_mon)["line"] == []                # 13 h ago: gone
+_put("pre", "12/7 - 8:00 PM EST", None, None, _dt(2026, 12, 7, 20, 0), home=True)
+assert sc.now(_mon)["glance"]["games"] == ["Packers vs Saints 8 pm"] and sc.now(_mon)["line"] == []
+assert sc.now(_mon.replace(hour=18, minute=0))["line"] == ["Packers vs Saints 8 pm"] and sc.now(_mon.replace(hour=18, minute=1))["line"] == ["Packers vs Saints 8 pm"]
+assert sc.now(_mon.replace(hour=20, minute=1))["line"] == []
+_put("pre", "12/7 - 12:00 PM", None, None, _dt(2026, 12, 7, 18, 30), home=False)
+assert sc.now(_mon)["glance"]["games"] == ["Packers at Saints 6:30 pm"]
+_put("pre", "12/8 - 12:00 PM", None, None, _dt(2026, 12, 8, 12, 0), home=False)
+assert sc.now(_mon)["glance"]["games"] == []                                                # tomorrow's is not today's
+_put("pre", "12/7", None, None, _dt(2026, 12, 7, 12, 0), home=False)
+assert sc.now(_mon.replace(hour=9))["glance"]["games"] == ["Packers at Saints noon"]
+sc.scores.take("football/nfl:9", {"junk": 1}); assert len(sc.scores.games) == 1             # odd data is ignored
+_today.fetch = lambda url: 1 / 0
+assert _today.Today("", ["football/nfl:1"]).refresh() is None                               # ESPN failing: no raise
 print("today ok")

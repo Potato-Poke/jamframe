@@ -157,6 +157,8 @@
       <h2>Around the house</h2>
       <div class="row"><span class="name">Dashboard</span><input type="text" id="in-dash" maxlength="200" placeholder="Family dashboard address, e.g. http://127.0.0.1:4000"></div>
       <p class="note">Where the family dashboard runs. Empty means off: nothing below shows, and nothing is fetched.</p>
+      <div class="row"><span class="name">Teams to follow</span><input type="text" id="in-teams" placeholder="football/nfl:9, hockey/nhl:9"></div>
+      <p class="note">ESPN teams, as sport/league:id — e.g. football/nfl:9 is the Packers. Live scores, final results and today's start times.</p>
       <div class="row"><span class="name">Info line</span><div class="chips" id="in-line"></div></div>
       <p class="note">Under the song: the time, and up to two things worth knowing (a warning, the next event, trash night, a countdown, rain). A Frame's picture gets the same line, without the time.</p>
       <div class="row"><span class="name">Alerts</span><div class="chips" id="in-alerts"></div></div>
@@ -421,7 +423,8 @@ async function save(kept) {
   conf.spotify = { client_id: $('sp-id').value.trim() };
   conf.by_ear = $('c4-ear').value.split(',').map(x => x.trim()).filter(Boolean);
   conf.info = { dashboard: $('in-dash').value.trim(), line: picked('in-line') === 'on', alerts: picked('in-alerts') === 'on',
-                progress: picked('in-progress') === 'on', rooms: picked('in-rooms') === 'on' };
+                progress: picked('in-progress') === 'on', rooms: picked('in-rooms') === 'on',
+                teams: $('in-teams').value.split(',').map(x => x.trim()).filter(Boolean) };
   conf.weather = { on: picked('wx-on') === 'on', place: $('wx-place').value.trim(), unit: picked('wx-unit') };
   const { transitions, speakers, pin_set, ...body } = conf;
   status.className = ''; status.textContent = 'Saving…';
@@ -520,6 +523,7 @@ async function watch() {
   pick('wx-unit', [['F', '°F'], ['C', '°C']], conf.weather.unit);
   for (const k of ['line', 'alerts', 'progress', 'rooms']) pick('in-' + k, [['on', 'On'], ['off', 'Off']], conf.info[k] ? 'on' : 'off');
   $('in-dash').value = conf.info.dashboard; $('in-dash').onchange = () => save(true);
+  $('in-teams').value = (conf.info.teams || []).join(', '); $('in-teams').onchange = () => save(true);
   $('wx-place').value = conf.weather.place; $('wx-place').onchange = () => save(true);
   $('sp-id').value = conf.spotify.client_id; $('sp-id').onchange = () => save(true);
   $('sp-connect').onclick = () => { location.href = `http://127.0.0.1:${location.port}/spotify/login`; };   // Spotify only sends people back to this exact address
