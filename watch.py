@@ -987,7 +987,10 @@ class Room:
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
             if control4 and self.c4 is not None:     # Control4 knows: only music selected frees the TV
-                self.watcher.input_busy = lambda c4=control4, room=self.c4: c4.music_selected(room) is not True
+                def busy(c4=control4, room=self.c4, name=self.name):
+                    music = c4.music_selected(room)     # off or unsure: ask the Apple TV, as without Control4
+                    return music is False or (music is None and apple_tv_busy(name))
+                self.watcher.input_busy = busy
             elif not self.watcher.input_busy:
                 self.watcher.input_busy = lambda name=self.name: apple_tv_busy(name)
             self.watcher.step(playing and playing[0], info=playing and playing[1])

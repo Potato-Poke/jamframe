@@ -944,7 +944,7 @@ c4w.rooms = {10: {"name": "Living Room", "POWER_STATE": 1, "CURRENT_SELECTED_DEV
              64: {"name": "Kitchen", "POWER_STATE": 1, "CURRENT_SELECTED_DEVICE": "100002"},
              11: {"name": "Den", "POWER_STATE": 0, "CURRENT_SELECTED_DEVICE": 0}}
 c4w.video = {235: True, 100002: False}
-assert c4w.music_selected(10) is False and c4w.music_selected(64) is True and c4w.music_selected(11) is False
+assert c4w.music_selected(10) is False and c4w.music_selected(64) is True and c4w.music_selected(11) is None
 print("control4 watching ok")
 
 # the family dashboard's news: Today boils cached answers down for the TVs (no network here)

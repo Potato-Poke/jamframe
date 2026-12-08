@@ -169,8 +169,9 @@ class Control4:
 
     def music_selected(self, room_id):
         """Is this room on with a music source selected (Digital Media, a turntable)? Only then is its TV free for
-        covers. False with a video source (an Apple TV, a cable box: someone is watching, whatever else plays) or
-        when the room is off (its TV, if on, was turned on some other way). None if unsure.
+        covers. False with a video source (an Apple TV, a cable box: someone is watching, whatever else plays).
+        None when the room is off (its speakers may be following another room's music, its TV left in art mode)
+        or if unsure: the caller decides another way.
         The Apple TV itself cannot tell: most apps (YouTube TV) leave it saying "idle" while they play."""
         room = self.rooms.get(room_id) or {}
         try:
@@ -178,7 +179,7 @@ class Control4:
         except ValueError:
             return None
         if str(room.get("POWER_STATE")) != "1" or not device:
-            return False
+            return None
         if device not in self.video:
             found = self.get("/api/v1/items/%d" % device)
             if found is None:
