@@ -289,6 +289,7 @@ class FrameWatcher(Watcher):
         self.took = False           # we did so in this run of music: if someone switches away again, it is theirs
         self.input_busy = None      # () -> True if the TV's Apple TV is playing or paused, False if idle, None if it has none
         self.hush = None            # when the music stopped, for letting go of "took"
+        self.c4_music = None        # what Control4 last said of music in this room (see Room.tick): its change lets go of "took"
         self.power = power or self.ask_power
         self.knock = knock or self.wake_on_lan
         self.background, self.lock = background, threading.RLock()
@@ -987,8 +988,11 @@ class Room:
             self.watcher.grace, self.watcher.look, self.watcher.wake = mine["grace"], seen, mine["wake"]
             self.watcher.take = mine["take"]
             if control4 and self.c4 is not None:     # Control4 knows: only music selected frees the TV
-                def busy(c4=control4, room=self.c4, name=self.name):
+                def busy(c4=control4, room=self.c4, name=self.name, w=self.watcher):
                     music = c4.music_selected(room)     # off or unsure: ask the Apple TV, as without Control4
+                    if music is True and getattr(w, "c4_music", None) is not True:
+                        w.took = False                  # music just chosen in this room: a fresh run, the TV may be taken
+                    w.c4_music = music
                     return music is False or (music is None and apple_tv_busy(name))
                 self.watcher.input_busy = busy
             elif not self.watcher.input_busy:
