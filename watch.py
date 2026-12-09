@@ -289,6 +289,7 @@ class FrameWatcher(Watcher):
         self.took = False           # we did so in this run of music: if someone switches away again, it is theirs
         self.input_busy = None      # () -> True if the TV's Apple TV is playing or paused, False if idle, None if it has none
         self.hush = None            # when the music stopped, for letting go of "took"
+        self.left = None            # why the TV was last left alone, for the log: see leave()
         self.c4_music = None        # what Control4 last said of music in this room (see Room.tick): its change lets go of "took"
         self.power = power or self.ask_power
         self.knock = knock or self.wake_on_lan
@@ -387,6 +388,20 @@ class FrameWatcher(Watcher):
             except Exception as e:              # only a head start: show() does it all itself when this fails
                 print("could not prepare %s: %s" % (info["title"], e), flush=True)
         threading.Thread(target=ready, daemon=True).start()
+
+    def leave(self, reason):
+        """Log why this TV is being left alone: once each time the reason changes, so a TV that seems stuck says why."""
+        if reason != self.left:
+            self.left = reason
+            print("Samsung Frame at %s: leaving it alone: %s" % (self.address, reason), flush=True)
+
+    def not_taking(self):
+        """Why may_take() said no, in words."""
+        if not self.take:
+            return "this room is not set to switch it to its art (settings: take)"
+        if self.took:
+            return "it was switched away after music took it: it stays so until the music stops or Control4 picks music again"
+        return "someone is watching"
 
     def may_take(self):
         """Switch this TV to its art? When we woke it a moment ago, or when the room asks ("take"), once per run of
@@ -533,6 +548,8 @@ class FrameWatcher(Watcher):
             self.rest_until, self.why = time.time() + 30, None
             if self.before:
                 self.before = self.shown = self.art = self.made = self.quiet_since = None
+            self.leave("Control4 has a video source selected in this room" if self.c4_music is False
+                       else "its Apple TV is playing or paused, or did not answer")
             return
         if self.power() != "on":                # asleep: wake it if we may, and come back when it has had time
             if self.wake and self.knock():
@@ -544,7 +561,10 @@ class FrameWatcher(Watcher):
         try:
             tv = self.frame()
         except NotReady:                        # on the Apple TV (or another input): its art app is not running
-            if not self.may_take() or not self.art_key():
+            if not self.may_take():
+                self.leave("it is on an input, and " + self.not_taking())
+                raise
+            if not self.art_key():
                 raise
             self.took = self.take
             time.sleep(6)                       # the art app takes a few seconds to start
@@ -561,6 +581,7 @@ class FrameWatcher(Watcher):
                 mode = tv.get_artmode()
             took.append(("art mode", time.time() - at))
             if mode != "on":                    # someone is watching TV (or just switched to it mid-album)
+                self.leave("its art mode is off, and " + self.not_taking())
                 self.rest_until, self.why = time.time() + 15, None
                 if self.before:
                     self.before = self.shown = self.art = self.made = self.quiet_since = None
@@ -581,7 +602,7 @@ class FrameWatcher(Watcher):
             at = time.time()
             tv.select_image(new, show=True)
             took.append(("select", time.time() - at))
-            self.shown, self.art, self.made = new, art, made
+            self.shown, self.art, self.made, self.left = new, art, made, None
         except OSError:
             raise
         except Exception as e:

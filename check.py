@@ -947,6 +947,19 @@ c4w.video = {235: True, 100002: False}
 assert c4w.music_selected(10) is False and c4w.music_selected(64) is True and c4w.music_selected(11) is None
 print("control4 watching ok")
 
+# a TV left alone says why in the log, once per reason
+import contextlib, io
+fw9 = watch.FrameWatcher("10.0.0.9", fetch=lambda url: b"", connect=FakeFrame)
+fw9.take, fw9.took = True, True
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    fw9.leave("it is on an input, and " + fw9.not_taking())
+    fw9.leave("it is on an input, and " + fw9.not_taking())
+assert out.getvalue().count("leaving it alone") == 1 and "until the music stops" in out.getvalue(), out.getvalue()
+fw9.take = False
+assert "not set to switch" in fw9.not_taking()
+print("leaving alone ok")
+
 # the family dashboard's news: Today boils cached answers down for the TVs (no network here)
 from datetime import datetime as _dt, timedelta as _td
 import today as _today
